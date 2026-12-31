@@ -8,6 +8,29 @@ CSI BastionBrowser uses MAJOR.MINOR.PATCH version numbers:
 
 After a major or minor update, CSI BastionBrowser opens this page once. You can find it again at any time under Menu → What's new.
 
+## 2.2.0 - 2026-12-31 (minor update)
+
+A new look, modelled on the most popular browsers.
+
+### New
+- **Light and dark themes.** By default CSI BastionBrowser follows your Windows setting and switches when Windows does. Choose Light or Dark under Menu → Appearance or in Settings → Appearance. The title bar, tabs, menus, dialogs and the built-in pages all change, and web pages that support a dark mode use it too.
+- **Chrome-style tabs.** Rounded tabs sit on the window frame, with the **+** button right after the last tab. Tabs show the site's icon, a loading spinner and a close button on hover. You can drag tabs to reorder them.
+- **Coloured icons.** Round toolbar buttons: Back and Forward in blue, Reload in green (red while it shows Stop), Home in orange, and a gold star for bookmarked pages. Every menu item has a coloured icon.
+- **Rounded address bar** with the security badge inside it, and a blue ring while you type.
+
+- **Automatic updates.** CSI BastionBrowser looks for a new version on GitHub every time it starts and every 3 hours. It downloads and verifies the new version in the background, then installs it when you close the browser. To install straight away, click **Restart to update** in the status bar, and your tabs reopen. You can switch to "Ask before installing" or "Off" in Settings → Updates.
+- **Offline updates from a release zip.** Menu → Install update from file: browse to any CSI BastionBrowser release zip, for example in a folder that collects every release. The newest version in that folder is installed, whichever zip you pick.
+- **Signed releases.** Every release zip now carries the publisher's digital signature over the checksum of every file in it. Before installing, CSI BastionBrowser checks the signature and every file, both for automatic updates from GitHub and for zips you pick yourself. A changed, added or missing file, or a signature that doesn't match, means nothing is installed. Every new major or minor version automatically produces a new signed zip.
+
+### Improved
+- **Sharp at any display scaling.** Text and icons now render sharply at 125 %, 150 %, 200 % and more, instead of being stretched and blurry. Tabs, toolbar, address bar, menus and dialogs resize for the screen the window is on, and again when you move it to a screen with other scaling.
+- **The window fits your screen.** At first start it opens at about 80 % of the screen, centred (nearly full screen on small displays). After that it reopens where you left it, maximised if you left it that way, as long as that screen is still connected.
+- The Settings dialog lays out correctly at any scaling. Dark mode uses Windows' own dark drop-down lists and scroll bars.
+- Menu commands now run after the menu has closed, so the menu no longer stays visible behind a dialog.
+
+### Fixed
+- The "Update available" link never appeared in the status bar.
+
 ## 2.1.0 - 2026-12-31 (minor update)
 
 The app is now called **CSI BastionBrowser**.

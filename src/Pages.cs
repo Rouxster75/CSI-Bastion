@@ -1,4 +1,4 @@
-// CSI BastionBrowser - built-in pages (bastion://...). Plain-English, friendly, no external resources.
+﻿// CSI BastionBrowser - built-in pages (bastion://...). Plain-English, friendly, no external resources.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -13,14 +13,14 @@ namespace BastionBrowser
         static string Js(string s) { return (s ?? "").Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", " ").Replace("<", "\\x3c"); }
 
         const string Css = @"
-:root{--bg:#f6f8fb;--card:#fff;--ink:#1d2433;--mute:#5d6b82;--ok:#0f8a5f;--warn:#b86e00;--bad:#c62828;--accent:#2557d6}
-@media (prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1e232c;--ink:#e8ecf3;--mute:#9aa6b8;--accent:#7aa2ff}}
+:root{color-scheme:light dark;--bg:#f8f9fb;--card:#fff;--ink:#1f1f1f;--mute:#5f6368;--ok:#188038;--warn:#b06000;--bad:#c5221f;--accent:#1a73e8;--on-accent:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#202124;--card:#292a2d;--ink:#e8eaed;--mute:#9aa0a6;--ok:#81c995;--warn:#fdd663;--bad:#f28b82;--accent:#8ab4f8;--on-accent:#202124}}
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--ink)}
 .wrap{max-width:920px;margin:0 auto;padding:32px 24px}
 h1{font-size:26px;margin:0 0 6px}h2{font-size:17px;margin:0 0 12px}
 .card{background:var(--card);border-radius:14px;padding:20px 22px;margin:16px 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .mute{color:var(--mute)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
-button,.btn{font:inherit;border:0;border-radius:10px;padding:9px 16px;background:var(--accent);color:#fff;cursor:pointer;margin:4px 6px 4px 0}
+button,.btn{font:inherit;border:0;border-radius:10px;padding:9px 16px;background:var(--accent);color:var(--on-accent);cursor:pointer;margin:4px 6px 4px 0}
 button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
 table{width:100%;border-collapse:collapse}td{padding:7px 4px;border-bottom:1px solid rgba(127,127,127,.18);vertical-align:top}
 td:first-child{color:var(--mute);width:34%}

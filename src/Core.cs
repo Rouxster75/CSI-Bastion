@@ -1,4 +1,4 @@
-// CSI BastionBrowser - core services: settings, logging, blocklist, URL handling, session.
+﻿// CSI BastionBrowser - core services: settings, logging, blocklist, URL handling, session.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -148,6 +148,10 @@ namespace BastionBrowser
         public bool AdvancedAdBlocking { get; set; }
         // New-tab "Your protection" panel: false = collapsed to one status line (default), true = expanded.
         public bool NewTabProtectionOpen { get; set; }
+        // Appearance: "system" (follow Windows light/dark, default), "light" or "dark".
+        public string Theme { get; set; }
+        // Last window position and size: "x,y,width,height,max|normal" (screen pixels).
+        public string WindowBounds { get; set; }
         // Updates: GitHub repository "owner/name" (empty = update-source.txt next to the program), optional read-only
         // access token for a private repository (DPAPI-encrypted), automatic daily check (null = on, for older settings).
         public string UpdateRepo { get; set; }
@@ -155,7 +159,11 @@ namespace BastionBrowser
         public bool? AutoCheckUpdates { get; set; }
         public DateTime LastUpdateCheck { get; set; }
         public string SkippedVersion { get; set; }
-        public bool AutoUpdateCheckOn { get { return AutoCheckUpdates != false; } }
+        // "auto" = check GitHub at every start and every few hours, download + verify in the background and install when the
+        // browser closes (or on "Restart to update"); "ask" = check and ask before installing; "off" = only Menu > Check for updates.
+        public string UpdateMode { get; set; }
+        public bool AutoUpdateCheckOn { get { return UpdateMode != "off"; } }
+        public bool AutoInstallUpdates { get { return UpdateMode == "auto"; } }
 
         static readonly byte[] UpdateEntropy = Encoding.UTF8.GetBytes("Bastion.Update.v1");
         public string GetUpdateToken()
@@ -255,10 +263,12 @@ namespace BastionBrowser
                 NordServers = new List<string>(),
                 NordServersCountry = "",
                 AdvancedAdBlocking = true,
+                Theme = "system",
                 LastVersion = "",
                 UpdateRepo = "",
                 UpdateTokenProtected = "",
                 AutoCheckUpdates = true,
+                UpdateMode = "auto",
                 SkippedVersion = "",
             };
         }
@@ -291,11 +301,15 @@ namespace BastionBrowser
             NordCountry = NordCountry.ToUpperInvariant();
             if (NordServersCountry == null) NordServersCountry = "";
             NordServers = (NordServers ?? new List<string>()).Where(NordVpn.IsValidProxyHost).Distinct().Take(NordVpn.MaxServers).ToList();
+            if (Theme != "light" && Theme != "dark") Theme = "system";
             if (LastVersion == null) LastVersion = "";
             if (UpdateRepo == null || (UpdateRepo.Length > 0 && !Updater.IsValidRepo(UpdateRepo))) UpdateRepo = "";
             UpdateRepo = UpdateRepo.Trim();
             if (UpdateTokenProtected == null) UpdateTokenProtected = "";
             if (SkippedVersion == null) SkippedVersion = "";
+            // Older settings: an unticked "check automatically" box means off; everything else installs automatically.
+            if (UpdateMode != "auto" && UpdateMode != "ask" && UpdateMode != "off") UpdateMode = AutoCheckUpdates == false ? "off" : "auto";
+            AutoCheckUpdates = UpdateMode != "off";
             if (TunnelEnabled && !IsNord && TunnelHost == null) { Log.Warn("Tunnel server address is invalid; tunnel disabled."); TunnelEnabled = false; }
             if (Proxy == null) Proxy = "";
             Proxy = Proxy.Trim();

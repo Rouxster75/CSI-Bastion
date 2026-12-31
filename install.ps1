@@ -35,6 +35,7 @@ foreach ($f in $exe, 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll') {
 
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $src $exe), (Join-Path $src '*.dll') $target -Force
+if (Test-Path (Join-Path $src "$exe.config")) { Copy-Item (Join-Path $src "$exe.config") $target -Force }   # per-monitor DPI support
 # Bundled uBlock Origin Lite (advanced ad blocking); replaced as a whole so an update never mixes versions.
 $ext = Join-Path $src 'extensions'
 if (Test-Path $ext) {

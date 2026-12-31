@@ -1,4 +1,4 @@
-// CSI BastionBrowser - friendly settings dialog with one-click presets.
+﻿// CSI BastionBrowser - friendly settings dialog with one-click presets.
 using System;
 using System.Drawing;
 using System.Linq;
@@ -13,7 +13,7 @@ namespace BastionBrowser
         TextBox home, proxy;
         CheckBox httpsOnly, trackers, adblock, strictTp, webrtc, passwords, clearExit, gpu, restore, tunnelOn, killSwitch;
         ComboBox provider, nordCountry;
-        CheckBox autoUpdate; TextBox updateRepo, updateToken; Label updateResult;
+        ComboBox updateMode; TextBox updateRepo, updateToken; Label updateResult;
         Label credHint;
         TextBox tunnelServer, tunnelUser, tunnelPass;
         CheckBox guard;
@@ -49,36 +49,50 @@ namespace BastionBrowser
         }
         Label tunnelResult;
         Settings original;
-        int y = 16;
+        int y;
+        float k = 1f;
+        int D(int v) { return (int)Math.Round(v * k); }
         Panel body;
 
         public SettingsForm(Settings s)
         {
             Text = "CSI BastionBrowser settings";
             Font = new Font("Segoe UI", 10f);
+            // Sizing: fonts (in points) already follow the screen scaling, so every pixel position below goes through D()
+            // (100 % = the numbers written here) and WinForms auto-scaling is off, so nothing is scaled twice.
+            AutoScaleMode = AutoScaleMode.None;
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) k = Math.Max(1f, g.DpiX / 96f);
+            y = D(16);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(660, 760);
-            BackColor = Color.White;
+            var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+            ClientSize = new Size(Math.Min(D(660), work.Width - D(40)), Math.Min(D(760), work.Height * 9 / 10));
+            // Moving the dialog to a screen with other scaling keeps its layout intact instead of cutting it off.
+            DpiChanged += (s2, e2) => { e2.Cancel = true; };
 
-            body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(20) };
+            body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(D(20)) };
             Controls.Add(body);
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 56, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(12), BackColor = Color.FromArgb(246, 248, 251) };
-            var ok = new Button { Text = "Save", DialogResult = DialogResult.OK, Width = 100, Height = 32 };
-            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Width = 100, Height = 32 };
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = D(56), FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(D(12)), Tag = "alt" };
+            var ok = new Button { Text = "Save", DialogResult = DialogResult.OK, Width = D(100), Height = D(32), Tag = "primary" };
+            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Width = D(100), Height = D(32) };
             buttons.Controls.Add(ok); buttons.Controls.Add(cancel);
             Controls.Add(buttons);
             AcceptButton = ok; CancelButton = cancel;
 
+            Heading("Appearance");
+            theme = Combo("Theme", new[] { CSIThemeLabel("system"), CSIThemeLabel("light"), CSIThemeLabel("dark") });
+            Hint("Same as Windows follows your Windows light or dark mode setting. Web pages that support it follow too.");
+            theme.SelectedIndexChanged += delegate { if (original != null) BastionBrowser.Theme.Set(ThemeValue); };   // live preview
+
             Heading("Quick setup");
-            var presets = new FlowLayoutPanel { Location = new Point(20, y), Size = new Size(580, 42) };
-            var max = new Button { Text = "Maximum protection", Width = 190, Height = 34 };
-            var bal = new Button { Text = "Balanced (best compatibility)", Width = 240, Height = 34 };
+            var presets = new FlowLayoutPanel { Location = new Point(D(20), y), Size = new Size(D(580), D(42)) };
+            var max = new Button { Text = "Maximum protection", Width = D(190), Height = D(34) };
+            var bal = new Button { Text = "Balanced (best compatibility)", Width = D(240), Height = D(34) };
             max.Click += delegate { Apply(KeepTunnel(Preset(true))); };
             bal.Click += delegate { Apply(KeepTunnel(Preset(false))); };
             presets.Controls.Add(max); presets.Controls.Add(bal);
-            body.Controls.Add(presets); y += 48;
+            body.Controls.Add(presets); y += D(48);
 
             Heading("Searching");
             search = Combo("Search engine", Settings.SearchEngines.Keys.ToArray());
@@ -107,9 +121,9 @@ namespace BastionBrowser
             guard = Check("Work-device guard", "When on, the tunnel and encrypted DNS are switched off on work-managed PCs (domain, Entra ID or MDM). Off by default.");
             if (managed != null)
             {
-                guardNote = new Label { ForeColor = Color.DarkOrange, Location = new Point(24, y), MaximumSize = new Size(560, 0), AutoSize = true,
+                guardNote = new Label { ForeColor = Color.DarkOrange, Location = new Point(D(24), y), MaximumSize = new Size(D(560), 0), AutoSize = true,
                     Text = "\u26A0 This is a work device: " + managed + ". Personal tunnels and encrypted DNS often break workplace IT policy - check your organisation's rules, or turn the work-device guard on." };
-                body.Controls.Add(guardNote); y += guardNote.PreferredHeight + 10;
+                body.Controls.Add(guardNote); y += guardNote.PreferredHeight + D(10);
             }
             tunnelOn = Check("Use my encrypted tunnel", "");
             provider = Combo("Tunnel provider", new[] { "My own server", "NordVPN (HTTPS proxy)" });
@@ -117,13 +131,13 @@ namespace BastionBrowser
             nordCountry = Combo("NordVPN country", NordVpn.Countries.Select(c => c[0]).ToArray());
             Hint("CSI BastionBrowser picks NordVPN's recommended (least busy) servers in that country and moves to the next one if a server stops answering.");
             tunnelUser = TextField("User name", "");
-            credHint = new Label { ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.75f), Location = new Point(40, y - 4), MaximumSize = new Size(540, 0), Size = new Size(540, 48) };
-            body.Controls.Add(credHint); y += 50;
+            credHint = new Label { ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.75f), Location = new Point(D(40), y - D(4)), MaximumSize = new Size(D(540), 0), Size = new Size(D(540), D(48)) };
+            body.Controls.Add(credHint); y += D(50);
             tunnelPass = TextField("Password", "Stored encrypted for your Windows account only. Leave blank to keep the saved password.");
             tunnelPass.UseSystemPasswordChar = true;
             killSwitch = Check("Kill switch: stop browsing if the tunnel is down", "Recommended. Nothing is ever sent outside the tunnel, even for a moment.");
-            var test = new Button { Text = "Test connection", Location = new Point(24, y), Width = 150, Height = 30 };
-            tunnelResult = new Label { Location = new Point(184, y + 6), MaximumSize = new Size(400, 0), AutoSize = true };
+            var test = new Button { Text = "Test connection", Location = new Point(D(24), y), Width = D(150), Height = D(30) };
+            tunnelResult = new Label { Location = new Point(D(184), y + D(6)), MaximumSize = new Size(D(400), 0), AutoSize = true };
             test.Click += async delegate
             {
                 string pw = tunnelPass.Text.Length > 0 ? tunnelPass.Text : original.GetTunnelPassword(), user = tunnelUser.Text.Trim();
@@ -159,18 +173,18 @@ namespace BastionBrowser
                 tunnelResult.ForeColor = st.Ok ? Color.SeaGreen : Color.Firebrick;
                 tunnelResult.Text = (st.Ok ? "\u2714 Works: " : "\u2716 ") + (IsNordSelected ? host + ": " : "") + st.Detail;
             };
-            body.Controls.Add(test); body.Controls.Add(tunnelResult); y += 44;
+            body.Controls.Add(test); body.Controls.Add(tunnelResult); y += D(44);
             tunnelControls = new Control[] { tunnelOn, provider, tunnelServer, nordCountry, tunnelUser, tunnelPass, killSwitch, test };
             provider.SelectedIndexChanged += delegate { UpdateProvider(); };
             guard.CheckedChanged += delegate { UpdateGuard(); };
 
             Heading("Updates");
-            autoUpdate = Check("Check for updates automatically (once a day)", "You're asked before anything is installed. Updates are checked against GitHub's SHA-256 checksum, and the previous version is kept so you can roll back.");
+            updateMode = Combo("Updates", UpdateModeLabels);
             updateRepo = TextField("Update source", "Your GitHub repository as owner/name. Leave empty to use the one this copy was built with.");
             updateToken = TextField("Access token", "Needed only for a private repository: a fine-grained GitHub token with read-only 'Contents' access to that one repository. Stored encrypted for your Windows account. Leave blank to keep the saved token.");
             updateToken.UseSystemPasswordChar = true;
-            var checkNow = new Button { Text = "Check now", Location = new Point(24, y), Width = 150, Height = 30 };
-            updateResult = new Label { Location = new Point(184, y + 6), MaximumSize = new Size(400, 0), AutoSize = true };
+            var checkNow = new Button { Text = "Check now", Location = new Point(D(24), y), Width = D(150), Height = D(30) };
+            updateResult = new Label { Location = new Point(D(184), y + D(6)), MaximumSize = new Size(D(400), 0), AutoSize = true };
             checkNow.Click += async delegate
             {
                 var probe = new Settings { UpdateRepo = updateRepo.Text.Trim(), UpdateTokenProtected = original.UpdateTokenProtected };
@@ -182,13 +196,21 @@ namespace BastionBrowser
                 catch (Exception ex) { good = false; text = "\u2716 " + ex.Message; }
                 checkNow.Enabled = true; updateResult.ForeColor = good ? Color.SeaGreen : Color.Firebrick; updateResult.Text = text;
             };
-            body.Controls.Add(checkNow); body.Controls.Add(updateResult); y += 56;
+            body.Controls.Add(checkNow); body.Controls.Add(updateResult); y += D(56);
 
             Heading("Stability");
             gpu = Check("Turn off graphics acceleration", "Use only if pages flicker or crash. CSI BastionBrowser turns this on by itself if needed.");
 
             Apply(s);
+            BastionBrowser.Theme.Style(this);
         }
+
+        static readonly string[] UpdateModeValues = { "auto", "ask", "off" };
+        static readonly string[] UpdateModeLabels = { "Install automatically (recommended)", "Ask before installing", "Off (check only from the menu)" };
+        string UpdateModeValue { get { return UpdateModeValues[Math.Max(0, updateMode.SelectedIndex)]; } }
+        ComboBox theme;
+        static string CSIThemeLabel(string m) { return BastionBrowser.Theme.Label(m); }
+        string ThemeValue { get { return theme.SelectedIndex == 1 ? "light" : theme.SelectedIndex == 2 ? "dark" : "system"; } }
 
         Settings KeepTunnel(Settings p)
         {
@@ -198,8 +220,8 @@ namespace BastionBrowser
             p.TunnelProvider = IsNordSelected ? "nordvpn" : "own";
             p.NordCountry = NordVpn.Countries[Math.Max(0, nordCountry.SelectedIndex)][1];
             p.NordServers = original.NordServers; p.NordServersCountry = original.NordServersCountry; p.NordServersFetched = original.NordServersFetched;
-            p.LastVersion = original.LastVersion; p.NewTabProtectionOpen = original.NewTabProtectionOpen;
-            p.UpdateRepo = updateRepo.Text.Trim(); p.UpdateTokenProtected = original.UpdateTokenProtected; p.AutoCheckUpdates = autoUpdate.Checked;
+            p.LastVersion = original.LastVersion; p.NewTabProtectionOpen = original.NewTabProtectionOpen; p.Theme = ThemeValue; p.WindowBounds = original.WindowBounds;
+            p.UpdateRepo = updateRepo.Text.Trim(); p.UpdateTokenProtected = original.UpdateTokenProtected; p.UpdateMode = UpdateModeValue; p.AutoCheckUpdates = p.UpdateMode != "off";
             p.LastUpdateCheck = original.LastUpdateCheck; p.SkippedVersion = original.SkippedVersion;
             return p;
         }
@@ -216,6 +238,7 @@ namespace BastionBrowser
 
         void Apply(Settings s)
         {
+            theme.SelectedIndex = s.Theme == "light" ? 1 : s.Theme == "dark" ? 2 : 0;
             search.SelectedItem = s.SearchEngine;
             home.Text = s.HomePage;
             restore.Checked = s.RestoreSession;
@@ -224,7 +247,7 @@ namespace BastionBrowser
             dohProvider.Text = s.DohProvider;
             trackers.Checked = s.BlockTrackers;
             adblock.Checked = s.AdvancedAdBlocking;
-            autoUpdate.Checked = s.AutoUpdateCheckOn;
+            updateMode.SelectedIndex = Math.Max(0, Array.IndexOf(UpdateModeValues, s.UpdateMode));
             updateRepo.Text = s.UpdateRepo ?? "";
             updateToken.Text = "";
             strictTp.Checked = s.StrictTrackingPrevention;
@@ -264,8 +287,8 @@ namespace BastionBrowser
                     TunnelProvider = IsNordSelected ? "nordvpn" : "own",
                     NordCountry = NordVpn.Countries[Math.Max(0, nordCountry.SelectedIndex)][1],
                     NordServers = original.NordServers, NordServersCountry = original.NordServersCountry, NordServersFetched = original.NordServersFetched,
-                    AdvancedAdBlocking = adblock.Checked, LastVersion = original.LastVersion, NewTabProtectionOpen = original.NewTabProtectionOpen,
-                    UpdateRepo = updateRepo.Text.Trim(), UpdateTokenProtected = original.UpdateTokenProtected, AutoCheckUpdates = autoUpdate.Checked,
+                    AdvancedAdBlocking = adblock.Checked, LastVersion = original.LastVersion, NewTabProtectionOpen = original.NewTabProtectionOpen, Theme = ThemeValue, WindowBounds = original.WindowBounds,
+                    UpdateRepo = updateRepo.Text.Trim(), UpdateTokenProtected = original.UpdateTokenProtected, UpdateMode = UpdateModeValue, AutoCheckUpdates = UpdateModeValue != "off",
                     LastUpdateCheck = original.LastUpdateCheck, SkippedVersion = original.SkippedVersion
                 };
                 if (tunnelPass.Text.Length > 0) r.SetTunnelPassword(tunnelPass.Text);
@@ -311,35 +334,36 @@ namespace BastionBrowser
         // ---- layout helpers
         void Heading(string t)
         {
-            y += 8;
-            body.Controls.Add(new Label { Text = t, Font = new Font("Segoe UI Semibold", 12f), ForeColor = Color.FromArgb(37, 87, 214), Location = new Point(20, y), AutoSize = true });
-            y += 32;
+            y += D(8);
+            var h = new Label { Text = t, UseMnemonic = false, Font = new Font("Segoe UI Semibold", 12f), ForeColor = Color.FromArgb(37, 87, 214), Location = new Point(D(20), y), AutoSize = true };
+            body.Controls.Add(h);
+            y += Math.Max(D(32), h.PreferredHeight + D(8));
         }
         void Hint(string t)
         {
-            var l = new Label { Text = t, ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.75f), Location = new Point(40, y - 4), MaximumSize = new Size(540, 0), AutoSize = true };
-            body.Controls.Add(l); y += l.PreferredHeight + 4;
+            var l = new Label { Text = t, ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.75f), Location = new Point(D(40), y - D(4)), MaximumSize = new Size(D(540), 0), AutoSize = true };
+            body.Controls.Add(l); y += l.PreferredHeight + D(4);
         }
         CheckBox Check(string t, string hint)
         {
-            var c = new CheckBox { Text = t, Location = new Point(24, y), AutoSize = true };
-            body.Controls.Add(c); y += 28;
+            var c = new CheckBox { Text = t, Location = new Point(D(24), y), AutoSize = true, MaximumSize = new Size(D(570), 0) };
+            body.Controls.Add(c); y += Math.Max(D(28), c.PreferredSize.Height + D(6));
             if (hint.Length > 0) Hint(hint);
             return c;
         }
         ComboBox Combo(string label, string[] items, bool editable = false)
         {
-            body.Controls.Add(new Label { Text = label, Location = new Point(24, y + 4), AutoSize = true });
-            var c = new ComboBox { Location = new Point(300, y), Width = 280, DropDownStyle = editable ? ComboBoxStyle.DropDown : ComboBoxStyle.DropDownList };
+            body.Controls.Add(new Label { Text = label, Location = new Point(D(24), y + D(4)), AutoSize = true });
+            var c = new ComboBox { Location = new Point(D(300), y), Width = D(280), DropDownStyle = editable ? ComboBoxStyle.DropDown : ComboBoxStyle.DropDownList };
             c.Items.AddRange(items);
-            body.Controls.Add(c); y += 36;
+            body.Controls.Add(c); y += Math.Max(D(36), c.Height + D(8));
             return c;
         }
         TextBox TextField(string label, string hint)
         {
-            body.Controls.Add(new Label { Text = label, Location = new Point(24, y + 4), AutoSize = true });
-            var t = new TextBox { Location = new Point(300, y), Width = 280 };
-            body.Controls.Add(t); y += 34;
+            body.Controls.Add(new Label { Text = label, Location = new Point(D(24), y + D(4)), AutoSize = true });
+            var t = new TextBox { Location = new Point(D(300), y), Width = D(280) };
+            body.Controls.Add(t); y += Math.Max(D(34), t.Height + D(8));
             if (hint.Length > 0) Hint(hint);
             return t;
         }

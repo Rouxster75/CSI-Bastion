@@ -10,7 +10,7 @@ To rebuild from source, run `.\build.ps1`. It uses the C# compiler that ships wi
 
 ## Versions
 
-CSI BastionBrowser uses **MAJOR.MINOR.PATCH** version numbers, kept in the `VERSION` file. The current version is 2.1.0.
+CSI BastionBrowser uses **MAJOR.MINOR.PATCH** version numbers, kept in the `VERSION` file. The current version is 2.2.0.
 
 | Update | When | Example | Command |
 |---|---|---|---|
@@ -20,15 +20,25 @@ CSI BastionBrowser uses **MAJOR.MINOR.PATCH** version numbers, kept in the `VERS
 
 `-Bump` updates `VERSION`, stamps the version into `CSI-BastionBrowser.exe` and adds a section to [CHANGELOG.md](CHANGELOG.md) for you to fill in. Add `-Package` to create `dist\CSI-BastionBrowser-<version>-win-x64.zip`. After a major or minor update, the browser shows **What's new** once. You can open it again under Menu → What's new.
 
+## Appearance
+
+- **Theme:** Menu → Appearance (or Settings → Appearance) offers *Same as Windows* (the default), *Light* and *Dark*. With *Same as Windows*, the browser switches when you change Windows' light/dark setting. Built-in pages and web pages that support dark mode follow the theme.
+- **Display scaling:** the browser is per-monitor DPI aware (see `assets\app.manifest` and `CSI-BastionBrowser.exe.config`). It renders sharply at any Windows scaling and resizes when moved between screens with different scaling. The Settings dialog is scaled as a whole by Windows on a screen whose scaling differs from the main screen's.
+- **Window size:** at first start the window takes about 80 % of the screen, centred. After that it reopens where you closed it, as long as that screen is still connected.
+
 ## Updates
 
-**Menu → Check for updates** looks for the latest release on GitHub. It also checks once a day by itself, and you can turn that off in **Settings → Updates**. When there's a newer version:
+**Automatic (default).** CSI BastionBrowser looks for the latest release on GitHub 20 seconds after every start and then every 3 hours. When there's a newer version:
 
-1. The release zip (`CSI-BastionBrowser-<version>-win-x64.zip`) is downloaded and checked against GitHub's SHA-256 checksum. If there's no checksum or it doesn't match, nothing is installed.
-2. The package is unpacked, rejecting any unsafe file paths. CSI BastionBrowser checks that it holds a complete copy of the announced version.
-3. The browser closes, your current version is backed up, the new files are copied, and the browser reopens with your tabs. If copying fails, the backup is restored.
+1. The release zip (`CSI-BastionBrowser-<version>-win-x64.zip`) is downloaded in the background and checked against GitHub's SHA-256 checksum. If there's no checksum or it doesn't match, nothing is installed.
+2. The package is unpacked, rejecting any unsafe file paths. CSI BastionBrowser checks the publisher's signature over the checksum of every file, and checks that the package holds a complete copy of the announced version.
+3. **Restart to update** appears in the status bar. The update installs when you close the browser, or straight away if you click the link, in which case the browser reopens with your tabs. Your current version is backed up first. If copying fails, the backup is restored.
 
-**Menu → Roll back** restores the previous version. **Menu → Install update from file** installs a release zip you downloaded yourself, and shows its SHA-256 first.
+**Settings → Updates** offers *Install automatically* (the default), *Ask before installing* and *Off*. **Menu → Check for updates** checks at any time. **Menu → Roll back** restores the previous version.
+
+**Offline updates.** Every release zip is also an offline update. In **Menu → Install update from file**, browse to a release zip, for example on a USB stick or a network share. The newest `CSI-BastionBrowser-<version>-win-x64.zip` in that folder is installed, whichever zip you picked, so a folder that collects every release always updates to the latest. Zips that are damaged, tampered with, or contain a different version than their name says are skipped. Releases before 2.2.0 aren't signed: for those, the SHA-256 is shown so you can compare it with the release page.
+
+**Signed releases.** The first build creates an RSA-3072 key pair. The private key is stored DPAPI-encrypted for your Windows account in `%APPDATA%\CSI-BastionBrowser-build\update-signing-key.dpapi` and never leaves the build PC. The public key (`assets\update-signing-key.public.xml`) is compiled into the program. Each package gets `update-manifest.json` (the SHA-256 of every file) and `update-manifest.sig` (an RSA-PSS signature of that manifest). **Keep a backup of the private key file.** It only works under your Windows account. If it's lost, a new key pair is needed, and copies built with the old key will then accept new versions only through GitHub updates. `.\build.ps1 -Bump major` or `-Bump minor` creates the signed zip and its `.sha256` file in `dist\` automatically.
 
 The update source (owner/repository) is set in Settings → Updates, or in `update-source.txt` next to the program. A private repository needs a fine-grained, read-only access token with *Contents: read* permission. The token is stored encrypted with Windows DPAPI and is only sent to `api.github.com`. To update from a script, run `CSI-BastionBrowser.exe --update-now`. It exits with 0 when an update was started, 2 when already up to date, and 1 on an error.
 
@@ -101,6 +111,7 @@ Test hooks for developers (they only work with local addresses, and the Security
 - `CSI_BASTIONBROWSER_NORD_API` points at a local stand-in for NordVPN's server list (`http://127.0.0.1:<port>/...`).
 - `CSI_BASTIONBROWSER_UPDATE_API` points at a local stand-in for GitHub's releases API.
 - `CSI_BASTIONBROWSER_DEBUG_PORT` opens the DevTools protocol on 127.0.0.1 for automated tests. The window opens off-screen and doesn't take focus. Never set this for normal use.
+- `CSI_BASTIONBROWSER_TEST_POS` = `x,y` places that off-screen test window, which picks the screen (and display scaling) being tested. It only applies together with `CSI_BASTIONBROWSER_DEBUG_PORT`.
 
 ## Keyboard shortcuts
 
@@ -131,6 +142,7 @@ Test hooks for developers (they only work with local addresses, and the Security
 ## Files
 
 - Settings, profile, history and logs: `%LOCALAPPDATA%\BastionBrowser\`
-- Source: `src\`
+- Source: `src\` (the look and feel, themes and DPI scaling are in `src\Theme.cs`)
+- Windows manifest and .NET configuration (DPI awareness): `assets\app.manifest`, `assets\app.config`
 - Microsoft WebView2 SDK 1.0.4402.50 (signed by Microsoft): `lib\`
 - Version history: [CHANGELOG.md](CHANGELOG.md). Third-party licences: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)

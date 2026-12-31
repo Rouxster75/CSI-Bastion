@@ -101,7 +101,7 @@ namespace BastionBrowser
         {
             IsPrivate = isPrivate;
             this.insecureAllowed = insecureAllowed;
-            Host = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
+            Host = new Panel { Dock = DockStyle.Fill, BackColor = Theme.P.Page, Visible = false };
             parent.Controls.Add(Host);
             Host.Resize += delegate { if (Controller != null) Controller.Bounds = Host.ClientRectangle; };
             Host.VisibleChanged += delegate { if (Controller != null) Controller.IsVisible = Host.Visible; };
@@ -117,9 +117,23 @@ namespace BastionBrowser
             Controller.IsVisible = Host.Visible;
             Core = Controller.CoreWebView2;
             ApplyHardening();
+            ApplyTheme();
             Wire();
             // The ad-blocking extension is ready before the first page loads, so nothing slips through.
             await AdBlock.EnsureAsync(Core, opts.ProfileName + (IsPrivate ? "/inprivate" : ""));
+        }
+
+        // Light/dark: what pages see as prefers-color-scheme, and the background shown before a page paints.
+        public void ApplyTheme()
+        {
+            Host.BackColor = Theme.P.Page;
+            if (Controller == null || Core == null) return;
+            try
+            {
+                Controller.DefaultBackgroundColor = Theme.P.Page;
+                Core.Profile.PreferredColorScheme = Theme.WebScheme;
+            }
+            catch (Exception ex) { Log.Warn("Theme could not be applied to the page: " + ex.Message); }
         }
 
         void ApplyHardening()

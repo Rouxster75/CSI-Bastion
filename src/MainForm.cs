@@ -33,15 +33,17 @@ namespace BastionBrowser
 
         // UI
         Panel tabRow, toolbar, content;
-        TabControl tabStrip;
-        Button backBtn, fwdBtn, reloadBtn, homeBtn, menuBtn, newTabBtn, starBtn, shieldBtn;
+        ChromeTabStrip tabStrip;
+        ChromeButton backBtn, fwdBtn, reloadBtn, homeBtn, menuBtn, newTabBtn, starBtn;
+        Button shieldBtn;
+        Omnibox omni;
         TextBox address;
         StatusStrip status;
         ToolStripStatusLabel statusText, blockedText, healthText, tunnelText, updateText;
         ToolStripMenuItem updateMenu, rollbackMenu;
         ContextMenuStrip mainMenu;
         Timer healthTimer;
-        static readonly string IconFont = FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+        static readonly string IconFont = Theme.IconFont;
 
         readonly string startUrl;
 
@@ -50,15 +52,26 @@ namespace BastionBrowser
             this.startUrl = startUrl;
             this.restore = restore; this.safeMode = safeMode; this.selfTestOut = selfTestOut;
             Text = "CSI BastionBrowser";
-            Width = 1380; Height = 900;
-            StartPosition = FormStartPosition.CenterScreen;
+            // Layout is written for 100 % scaling; Windows Forms scales it to each screen's DPI (per-monitor, see app.manifest).
+            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            StartPosition = FormStartPosition.Manual;
+            Load += delegate { PlaceWindow(); RescaleUi(); };
+            DpiChanged += delegate { BeginInvoke((Action)RescaleUi); };
+            FormClosing += delegate { RememberWindow(); };
             Font = new Font("Segoe UI", 9.5f);
-            BackColor = Color.FromArgb(222, 226, 233);
+            Theme.Set(Settings.Current != null ? Settings.Current.Theme : "system");
+            BackColor = Theme.P.Frame;
             KeyPreview = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             if (selfTestOut != null) { ShowInTaskbar = false; WindowState = FormWindowState.Minimized; }
-            else if (Settings.DebugPort > 0) { StartPosition = FormStartPosition.Manual; Location = new Point(-6000, -6000); }   // automated test: real size, off-screen
+
             BuildUi();
+            Theme.Changed += OnThemeChanged;
+            // "Same as Windows": follow the Windows light/dark switch while running.
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnWindowsPreferenceChanged;
+            HandleCreated += delegate { Theme.TitleBar(this, true); };
+            FormClosed += delegate { Theme.Changed -= OnThemeChanged; Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnWindowsPreferenceChanged; };
             WireRelayEvents();
             Shown += async delegate { await StartAsync(); };
             Move += delegate { foreach (var t in tabs) if (t.Controller != null) t.Controller.NotifyParentWindowPositionChanged(); };
@@ -75,38 +88,36 @@ namespace BastionBrowser
         // ================================================================== UI construction
         void BuildUi()
         {
-            tabRow = new Panel { Dock = DockStyle.Top, Height = 36, BackColor = BackColor, Padding = new Padding(6, 4, 0, 0) };
-            tabStrip = new TabControl
-            {
-                Dock = DockStyle.Fill, DrawMode = TabDrawMode.OwnerDrawFixed, SizeMode = TabSizeMode.Fixed,
-                ItemSize = new Size(220, 30), Padding = new Point(10, 3)
-            };
-            tabStrip.DrawItem += DrawTab;
-            tabStrip.MouseDown += TabMouseDown;
-            tabStrip.SelectedIndexChanged += delegate
-            {
-                if (tabStrip.SelectedTab != null) SelectTab((BrowserTab)tabStrip.SelectedTab.Tag);
-            };
-            newTabBtn = IconButton("\uE710", "New tab (Ctrl+T)", async delegate { await OpenTab(Settings.Current.HomePage, false); });
-            newTabBtn.Dock = DockStyle.Right;
+            // Tab strip: Chrome-style tabs on the window frame colour, "+" right after the last tab.
+            tabRow = new Panel { Dock = DockStyle.Top, Height = 40, Padding = Padding.Empty };
+            tabStrip = new ChromeTabStrip(tabs) { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 9.5f) };
+            tabStrip.TabClicked += t => SelectTab(t);
+            tabStrip.TabCloseClicked += t => CloseTab(t);
+            tabStrip.Reordered += () => { sessionDirty = true; };
+            tabStrip.EmptyDoubleClick += async () => await OpenTab(Settings.Current.HomePage, false);
+            newTabBtn = IconButton("\uE710", "New tab (Ctrl+T)", async delegate { await OpenTab(Settings.Current.HomePage, false); }, () => Theme.P.Blue);
+            newTabBtn.Size = new Size(30, 30);
+            tabStrip.Controls.Add(newTabBtn);
+            tabStrip.NewTabButton = newTabBtn;
             tabRow.Controls.Add(tabStrip);
-            tabRow.Controls.Add(newTabBtn);
 
-            toolbar = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = Color.White, Padding = new Padding(6, 6, 6, 6) };
-            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 9, RowCount = 1, Margin = Padding.Empty };
-            backBtn = IconButton("\uE72B", "Back (Alt+Left)", delegate { if (current != null) current.GoBack(); });
-            fwdBtn = IconButton("\uE72A", "Forward (Alt+Right)", delegate { if (current != null) current.GoForward(); });
-            reloadBtn = IconButton("\uE72C", "Reload (F5)", delegate { ReloadOrStop(); });
-            homeBtn = IconButton("\uE80F", "Home", delegate { GoHome(); });
-            shieldBtn = new Button { FlatStyle = FlatStyle.Flat, Height = 32, Width = 150, Margin = new Padding(4, 0, 4, 0), Cursor = Cursors.Hand, TabStop = false };
+            // Toolbar: coloured round buttons and the rounded address bar.
+            toolbar = new Panel { Dock = DockStyle.Top, Height = 46, Padding = new Padding(6, 5, 8, 5) };
+            toolbar.Paint += (s, e) => { using (var p = new Pen(Theme.P.Separator)) e.Graphics.DrawLine(p, 0, toolbar.Height - 1, toolbar.Width, toolbar.Height - 1); };
+            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = Padding.Empty, BackColor = Color.Transparent };
+            backBtn = IconButton("\uE72B", "Back (Alt+Left)", delegate { if (current != null) current.GoBack(); }, () => Theme.P.Blue);
+            fwdBtn = IconButton("\uE72A", "Forward (Alt+Right)", delegate { if (current != null) current.GoForward(); }, () => Theme.P.Blue);
+            reloadBtn = IconButton("\uE72C", "Reload (F5)", delegate { ReloadOrStop(); }, () => reloadBtn.Text == "\uE711" ? Theme.P.Red : Theme.P.Green);
+            homeBtn = IconButton("\uE80F", "Home", delegate { GoHome(); }, () => Theme.P.Orange);
+            shieldBtn = new Button { FlatStyle = FlatStyle.Flat, Height = 28, Width = 150, Cursor = Cursors.Hand, TabStop = false };
             shieldBtn.FlatAppearance.BorderSize = 0;
             shieldBtn.Paint += PaintShield;
             shieldBtn.Click += delegate { ShowSiteInfo(); };
             shieldBtn.AccessibleName = "Site security";
             address = new TextBox
             {
-                Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11.5f), BorderStyle = BorderStyle.FixedSingle,
-                Margin = new Padding(2, 2, 4, 0), AutoCompleteMode = AutoCompleteMode.SuggestAppend,
+                Font = new Font("Segoe UI", 11f), BorderStyle = BorderStyle.None,
+                AutoCompleteMode = AutoCompleteMode.SuggestAppend,
                 AutoCompleteSource = AutoCompleteSource.CustomSource
             };
             address.KeyDown += (s, e) =>
@@ -119,41 +130,177 @@ namespace BastionBrowser
             address.AccessibleName = "Address and search bar";
             address.MouseUp += (s, e) => { if (address.SelectionLength == 0 && address.Tag == null) { address.SelectAll(); address.Tag = 1; } };
             address.Leave += delegate { address.Tag = null; addressEditing = false; };
-            starBtn = IconButton("\uE734", "Bookmark this page (Ctrl+D)", delegate { ToggleBookmark(); });
-            menuBtn = IconButton("\uE712", "Menu", delegate { mainMenu.Show(menuBtn, new Point(menuBtn.Width - mainMenu.Width, menuBtn.Height)); });
-            for (int i = 0; i < 9; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            grid.ColumnStyles[5] = new ColumnStyle(SizeType.Percent, 100);
+            starBtn = IconButton("\uE734", "Bookmark this page (Ctrl+D)", delegate { ToggleBookmark(); }, () => starBtn.Text == "\uE735" ? Theme.P.Gold : Theme.P.Muted);
+            starBtn.Size = new Size(30, 30); starBtn.GlyphPt = 10.5f;
+            menuBtn = IconButton("\uE712", "Menu", delegate { mainMenu.Show(menuBtn, new Point(menuBtn.Width - mainMenu.Width, menuBtn.Height)); }, () => Theme.P.Icon);
+            omni = new Omnibox(shieldBtn, address, starBtn) { Dock = DockStyle.Fill, Margin = new Padding(8, 0, 8, 0) };
+            for (int i = 0; i < 6; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            grid.ColumnStyles[4] = new ColumnStyle(SizeType.Percent, 100);
             grid.Controls.Add(backBtn, 0, 0); grid.Controls.Add(fwdBtn, 1, 0); grid.Controls.Add(reloadBtn, 2, 0); grid.Controls.Add(homeBtn, 3, 0);
-            grid.Controls.Add(shieldBtn, 4, 0); grid.Controls.Add(address, 5, 0); grid.Controls.Add(starBtn, 6, 0); grid.Controls.Add(menuBtn, 7, 0);
+            grid.Controls.Add(omni, 4, 0); grid.Controls.Add(menuBtn, 5, 0);
             toolbar.Controls.Add(grid);
 
-            content = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+            content = new Panel { Dock = DockStyle.Fill };
 
-            status = new StatusStrip { SizingGrip = true, BackColor = Color.FromArgb(246, 248, 251) };
+            status = new StatusStrip { SizingGrip = true, Renderer = Theme.Renderer };
             statusText = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
             blockedText = new ToolStripStatusLabel { ToolTipText = "Trackers blocked this session" };
-            healthText = new ToolStripStatusLabel { Text = "\u25CF Starting...", ForeColor = Color.DarkOrange, IsLink = false, ToolTipText = "Click for the security check-up" };
+            healthText = new ToolStripStatusLabel { Text = "\u25CF Starting...", ForeColor = Theme.P.Warn, IsLink = false, ToolTipText = "Click for the security check-up" };
             healthText.Click += async delegate { await OpenTab("bastion://diagnostics", false); };
             tunnelText = new ToolStripStatusLabel { Visible = false, IsLink = false };
             updateText = new ToolStripStatusLabel { Visible = false, IsLink = true, ForeColor = Color.FromArgb(37, 87, 214), ToolTipText = "Click to install the update" };
-            updateText.Click += async delegate { if (Updater.Available != null) await InstallUpdateAsync(Updater.Available); };
+            updateText.Click += async delegate
+            {
+                if (stagedUpdate != null && Updater.ValidateStaged(stagedUpdate, stagedInfo.Version) == null) { StartInstallerAndClose(stagedUpdate, false); return; }
+                if (Updater.Available != null) await InstallUpdateAsync(Updater.Available);
+            };
             tunnelText.Click += delegate { ShowSettings(); };
-            status.Items.AddRange(new ToolStripItem[] { statusText, tunnelText, blockedText, healthText });
+            status.Items.AddRange(new ToolStripItem[] { statusText, updateText, tunnelText, blockedText, healthText });
 
             Controls.Add(content); Controls.Add(toolbar); Controls.Add(tabRow); Controls.Add(status);
             toolbar.SendToBack(); tabRow.SendToBack(); content.BringToFront();
             BuildMenu();
+            ApplyTheme();
         }
 
-        Button IconButton(string glyph, string tip, EventHandler click)
+        // Repaints the whole window in the current theme (light/dark), including the open web pages' colour scheme.
+        void ApplyTheme()
         {
-            var b = new Button
+            var p = Theme.P;
+            BackColor = p.Frame;
+            tabRow.BackColor = p.Frame; tabStrip.BackColor = p.Frame; newTabBtn.BackColor = p.Frame;
+            toolbar.BackColor = p.Toolbar;
+            foreach (var b in new[] { backBtn, fwdBtn, reloadBtn, homeBtn, menuBtn }) b.BackColor = p.Toolbar;
+            omni.Restyle();
+            shieldBtn.BackColor = p.Toolbar;
+            content.BackColor = p.Page;
+            status.BackColor = p.StatusBar;
+            statusText.ForeColor = p.Muted; blockedText.ForeColor = p.Muted;
+            healthText.ForeColor = Theme.Map(healthText.ForeColor); tunnelText.ForeColor = Theme.Map(tunnelText.ForeColor);
+            updateText.ForeColor = p.Accent;
+            ThemeMenu(mainMenu.Items);
+            foreach (var t in tabs) t.ApplyTheme();
+            Theme.TitleBar(this, true);
+            UpdateShieldWidth();
+            Invalidate(true);
+            tabStrip.RefreshTabs();
+        }
+
+        void OnThemeChanged() { if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)ApplyTheme); }
+
+        // ================================================================== screen size and scaling
+        // Fonts, icons and the custom-drawn parts follow the DPI of the screen the window is on (also after moving it).
+        void RescaleUi()
+        {
+            // Fixed sizes are set here from the screen's DPI (100 % = the numbers below), so nothing depends on
+            // WinForms auto-scaling having run; this runs at start-up and every time the window changes screen.
+            Func<int, int> px = v => Theme.Px(this, v);
+            SuspendLayout();
+            tabRow.Height = px(40);
+            toolbar.Height = px(46);
+            toolbar.Padding = new Padding(px(6), px(5), px(8), px(5));
+            foreach (var b in new[] { backBtn, fwdBtn, reloadBtn, homeBtn, menuBtn }) { b.Size = new Size(px(36), px(36)); b.Margin = new Padding(px(1), 0, px(1), 0); }
+            newTabBtn.Size = new Size(px(30), px(30));
+            starBtn.Size = new Size(px(30), px(30));
+            shieldBtn.Height = px(28);
+            omni.Margin = new Padding(px(8), 0, px(8), 0);
+            ResumeLayout(true);
+            address.Font = Theme.PxFont(this, "Segoe UI", 11f);
+            int icon = Theme.Px(this, 16);
+            mainMenu.ImageScalingSize = new Size(icon, icon);
+            ThemeMenu(mainMenu.Items);
+            omni.PerformLayout();
+            UpdateShieldWidth();
+            tabStrip.RefreshTabs();
+            Invalidate(true);
+        }
+
+        // Opens where it was last closed (if that screen is still there), otherwise sized to the current screen:
+        // 80 % of the work area on large screens, nearly all of it on small ones, centred.
+        void PlaceWindow()
+        {
+            if (Settings.DebugPort > 0)
             {
-                Text = glyph, Font = new Font(IconFont, 11f), Width = 38, Height = 32, FlatStyle = FlatStyle.Flat,
-                Margin = new Padding(1, 0, 1, 0), Cursor = Cursors.Hand, TabStop = false, BackColor = Color.Transparent
-            };
-            b.FlatAppearance.BorderSize = 0;
-            b.FlatAppearance.MouseOverBackColor = Color.FromArgb(232, 236, 243);
+                // Automated test: real size, off-screen, never in front of the person using the PC.
+                // CSI_BASTIONBROWSER_TEST_POS = "x,y" picks the screen whose DPI is tested (the nearest screen applies).
+                var pos = new Point(-6000, -6000);
+                var env = (Environment.GetEnvironmentVariable("CSI_BASTIONBROWSER_TEST_POS") ?? "").Split(',');
+                int tx, ty; if (env.Length == 2 && int.TryParse(env[0], out tx) && int.TryParse(env[1], out ty)) pos = new Point(tx, ty);
+                Bounds = new Rectangle(pos, new Size(Theme.Px(this, 1380), Theme.Px(this, 900)));
+                return;
+            }
+            Rectangle saved; bool max;
+            if (TryParseBounds(Settings.Current.WindowBounds, out saved, out max) && Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(saved) && Rectangle.Intersect(sc.WorkingArea, saved).Width >= 200 && Rectangle.Intersect(sc.WorkingArea, saved).Height >= 150))
+            {
+                Bounds = saved;
+                if (max) WindowState = FormWindowState.Maximized;
+                return;
+            }
+            var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+            bool small = work.Width < Theme.Px(this, 1300) || work.Height < Theme.Px(this, 800);
+            int w = small ? work.Width : (int)(work.Width * 0.8), h = small ? work.Height : (int)(work.Height * 0.85);
+            w = Math.Min(w, work.Width); h = Math.Min(h, work.Height);
+            Bounds = new Rectangle(work.X + (work.Width - w) / 2, work.Y + (work.Height - h) / 2, w, h);
+            if (small) WindowState = FormWindowState.Maximized;
+        }
+
+        void RememberWindow()
+        {
+            if (Settings.DebugPort > 0 || selfTestOut != null || Settings.Current == null || isFullScreen) return;
+            var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            if (r.Width < 200 || r.Height < 150) return;
+            Settings.Current.WindowBounds = r.X + "," + r.Y + "," + r.Width + "," + r.Height + "," + (WindowState == FormWindowState.Maximized ? "max" : "normal");
+            try { Settings.Current.Save(); } catch { }
+        }
+
+        static bool TryParseBounds(string s, out Rectangle r, out bool max)
+        {
+            r = Rectangle.Empty; max = false;
+            var p = (s ?? "").Split(',');
+            int x, y, w, h;
+            if (p.Length != 5 || !int.TryParse(p[0], out x) || !int.TryParse(p[1], out y) || !int.TryParse(p[2], out w) || !int.TryParse(p[3], out h) || w < 200 || h < 150) return false;
+            r = new Rectangle(x, y, w, h); max = p[4] == "max";
+            return true;
+        }
+
+        void OnWindowsPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+        {
+            if (Theme.Mode != "system" || e.Category != Microsoft.Win32.UserPreferenceCategory.General) return;
+            bool dark = Theme.WindowsUsesDark();
+            if (dark != Theme.P.Dark && IsHandleCreated && !IsDisposed) BeginInvoke((Action)Theme.Refresh);
+        }
+
+        // Menu items carry "glyph|colour" in Tag: the coloured icon is redrawn for the current theme.
+        void ThemeMenu(ToolStripItemCollection items)
+        {
+            foreach (ToolStripItem it in items)
+            {
+                var spec = it.Tag as string;
+                if (spec != null && spec.Contains("|"))
+                {
+                    var parts = spec.Split('|');
+                    var old = it.Image;
+                    it.Image = Theme.Glyph(parts[0], MenuColor(parts[1]), Theme.Px(this, 16));
+                    if (old != null) old.Dispose();
+                }
+                var dd = it as ToolStripDropDownItem;
+                if (dd != null && dd.HasDropDownItems) ThemeMenu(dd.DropDownItems);
+            }
+        }
+
+        static Color MenuColor(string name)
+        {
+            var p = Theme.P;
+            switch (name)
+            {
+                case "blue": return p.Blue; case "green": return p.Green; case "red": return p.Red; case "orange": return p.Orange;
+                case "gold": return p.Gold; case "purple": return p.Purple; case "teal": return p.Teal; default: return p.Icon;
+            }
+        }
+
+        ChromeButton IconButton(string glyph, string tip, EventHandler click, Func<Color> tint)
+        {
+            var b = new ChromeButton { Text = glyph, Tint = tint };
             new ToolTip().SetToolTip(b, tip);
             // Screen readers (and UI automation) get the plain name, not the icon-font glyph.
             b.AccessibleName = tip.Split('(')[0].Trim();
@@ -164,11 +311,17 @@ namespace BastionBrowser
 
         void BuildMenu()
         {
-            mainMenu = new ContextMenuStrip { Font = new Font("Segoe UI", 10f), ShowImageMargin = false };
+            mainMenu = new ContextMenuStrip { Font = new Font("Segoe UI", 10f), ShowImageMargin = true, Renderer = Theme.Renderer, Padding = new Padding(0, 4, 0, 4) };
+            if (Settings.DebugPort > 0)
+            {
+                // Automated test only: the off-screen test window never has focus (the person keeps working), so Windows
+                // would close the menu at once ("AppFocusChange"); keep it open until the test picks an item.
+                mainMenu.Closing += (s, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.AppFocusChange) e.Cancel = true; };
+            }
             Action<string, string, Action> add = (text, keys, act) =>
             {
                 var it = new ToolStripMenuItem(text) { ShortcutKeyDisplayString = keys };
-                it.Click += delegate { act(); };
+                it.Click += delegate { BeginInvoke(act); };   // runs after the menu has closed
                 mainMenu.Items.Add(it);
             };
             add("New tab", "Ctrl+T", async () => await OpenTab(Settings.Current.HomePage, false));
@@ -210,11 +363,11 @@ namespace BastionBrowser
             mainMenu.Items.Add(new ToolStripSeparator());
             add("What's new", "", async () => await OpenTab("bastion://whatsnew", false));
             updateMenu = new ToolStripMenuItem("Check for updates...");
-            updateMenu.Click += async delegate { await CheckForUpdatesInteractive(); };
+            updateMenu.Click += delegate { BeginInvoke((Action)(async () => await CheckForUpdatesInteractive())); };
             mainMenu.Items.Add(updateMenu);
             add("Install update from file...", "", () => InstallFromFile());
             rollbackMenu = new ToolStripMenuItem("Roll back to the previous version...");
-            rollbackMenu.Click += delegate { RollBack(); };
+            rollbackMenu.Click += delegate { BeginInvoke((Action)RollBack); };
             mainMenu.Items.Add(rollbackMenu);
             mainMenu.Opening += delegate
             {
@@ -227,6 +380,32 @@ namespace BastionBrowser
                 "\n\nHardened defaults: HTTPS-Only, encrypted DNS, post-quantum TLS, tracker blocking, strict certificate checks, site isolation, self-healing.",
                 "About CSI BastionBrowser", MessageBoxButtons.OK, MessageBoxIcon.Information));
             add("Exit", "", () => Close());
+
+            // Light / dark / follow Windows, one click away (also in Settings).
+            var look = new ToolStripMenuItem("Appearance") { Tag = "\uE790|purple" };
+            foreach (var mode in new[] { "system", "light", "dark" })
+            {
+                var m = mode;
+                var it = new ToolStripMenuItem(Theme.Label(m)) { Tag = (m == "light" ? "\uE706|orange" : m == "dark" ? "\uE708|blue" : "\uE7F4|teal") };
+                it.Click += delegate { Settings.Current.Theme = m; Settings.Current.Save(); Theme.Set(m); };
+                look.DropDownItems.Add(it);
+            }
+            look.DropDownOpening += delegate { foreach (ToolStripMenuItem it in look.DropDownItems) it.Checked = it.Text == Theme.Label(Theme.Mode); };
+            look.DropDown.Renderer = Theme.Renderer;
+            mainMenu.Items.Insert(mainMenu.Items.IndexOf(mainMenu.Items.Cast<ToolStripItem>().First(i => i.Text == "Settings")) + 1, look);
+
+            var icons = new Dictionary<string, string>
+            {
+                { "New tab", "\uE710|blue" }, { "New private tab", "\uE727|purple" }, { "Reopen closed tab", "\uE7A7|blue" },
+                { "History", "\uE81C|teal" }, { "Downloads", "\uE896|blue" }, { "Bookmarks", "\uE734|gold" },
+                { "Zoom in", "\uE8A3|icon" }, { "Zoom out", "\uE71F|icon" }, { "Find on page", "\uE721|icon" }, { "Print", "\uE749|icon" },
+                { "Full screen", "\uE740|icon" }, { "Security check-up", "\uEA18|green" }, { "Settings", "\uE713|icon" },
+                { "Clear browsing data", "\uE74D|red" }, { "Developer tools", "\uE943|orange" }, { "What's new", "\uE789|purple" },
+                { "Install update from file...", "\uE8E5|blue" }, { "About CSI BastionBrowser", "\uE946|blue" }, { "Exit", "\uE7E8|red" },
+            };
+            foreach (ToolStripItem it in mainMenu.Items) { string spec; if (icons.TryGetValue(it.Text, out spec)) it.Tag = spec; }
+            updateMenu.Tag = "\uE895|green"; rollbackMenu.Tag = "\uE7A7|orange";
+            bm.DropDown.Renderer = Theme.Renderer;
         }
 
         // ================================================================== Startup & engine
@@ -261,11 +440,11 @@ namespace BastionBrowser
         void ShowTunnelStatus(TunnelStatus st)
         {
             var s = Settings.Current;
-            if (s.TunnelEnabled && s.GuardReason() != null) { tunnelText.Text = "Tunnel: off (work-device guard)"; tunnelText.ForeColor = Color.DimGray; tunnelText.Visible = true; return; }
+            if (s.TunnelEnabled && s.GuardReason() != null) { tunnelText.Text = "Tunnel: off (work-device guard)"; tunnelText.ForeColor = Theme.P.Muted; tunnelText.Visible = true; return; }
             tunnelText.Visible = s.TunnelActive;
             if (!s.TunnelActive || st == null) return;
             tunnelText.Text = "\uD83D\uDD12 Tunnel: " + TunnelMonitor.Describe(st) + (Settings.TunnelOverride == "block" ? " - paused" : Settings.TunnelOverride == "direct" ? " - direct" : "");
-            tunnelText.ForeColor = st.Ok && Settings.TunnelOverride == null ? Color.SeaGreen : Color.Firebrick;
+            tunnelText.ForeColor = st.Ok && Settings.TunnelOverride == null ? Theme.P.Good : Theme.P.Bad;
             tunnelText.ToolTipText = st.Detail;
         }
 
@@ -409,19 +588,86 @@ namespace BastionBrowser
         }
 
         // ================================================================== Updates
-        // Daily, quiet check. A newer version shows a link in the status bar; nothing installs without your OK.
-        async void CheckForUpdatesInBackground()
+        // Automatic updates. GitHub is checked shortly after every start and then every few hours while the browser runs.
+        //   "auto": a newer release is downloaded and verified (SHA-256, package contents, version) in the background, then
+        //           installed when the browser closes - or at once with "Restart to update" in the status bar.
+        //   "ask":  a newer release shows a link in the status bar; nothing installs without your OK.
+        const int UpdateCheckHours = 3;
+        Timer updateTimer;
+        string stagedUpdate;          // verified, unpacked release waiting to be installed
+        UpdateInfo stagedInfo;
+        bool installerStarted, updateProblemShown, autoUpdateBusy;
+
+        void CheckForUpdatesInBackground()
+        {
+            if (selfTestOut != null) return;
+            var first = new Timer { Interval = 20000 };   // let the start-up finish first
+            first.Tick += delegate { first.Stop(); first.Dispose(); AutoUpdateTick(); };
+            first.Start();
+            updateTimer = new Timer { Interval = UpdateCheckHours * 3600 * 1000 };
+            updateTimer.Tick += delegate { AutoUpdateTick(); };
+            updateTimer.Start();
+        }
+
+        async void AutoUpdateTick()
         {
             var s = Settings.Current;
-            if (selfTestOut != null || !s.AutoUpdateCheckOn || Updater.Source(s) == null) return;
-            if ((DateTime.Now - s.LastUpdateCheck).TotalHours < 24) return;
+            if (autoUpdateBusy || updating || installerStarted || !s.AutoUpdateCheckOn || Updater.Source(s) == null) return;
+            autoUpdateBusy = true;
             try
             {
                 var info = await Task.Run(() => Updater.Check(s));
                 s.LastUpdateCheck = DateTime.Now; s.Save();
-                if (info != null && info.VersionText != s.SkippedVersion) ShowUpdateAvailable(info);
+                updateProblemShown = false;
+                if (info == null) return;
+                if (!s.AutoInstallUpdates) { if (info.VersionText != s.SkippedVersion) ShowUpdateAvailable(info); return; }
+                if (stagedInfo != null && stagedInfo.Version >= info.Version && Directory.Exists(stagedUpdate)) return;   // already waiting
+                if (!AutoInstallAllowed()) { ShowUpdateAvailable(info); return; }
+                statusText.Text = "Downloading CSI BastionBrowser " + info.VersionText + " in the background...";
+                string staged = await Task.Run(() => Updater.DownloadAndStage(s, info, null));
+                stagedUpdate = staged; stagedInfo = info;
+                updateText.Text = "\u2B06 Restart to update to " + info.VersionText;
+                updateText.ToolTipText = "Version " + info.VersionText + " is downloaded and verified. Click to restart now (your tabs reopen), or it installs when you close CSI BastionBrowser.";
+                updateText.Visible = true;
+                statusText.Text = "CSI BastionBrowser " + info.VersionText + " is ready. It installs when you close the browser - or click \"Restart to update\".";
+                Log.Info("Automatic update: " + info.VersionText + " staged; installs on close or restart.");
             }
-            catch (Exception ex) { Log.Warn("Automatic update check: " + ex.Message); }   // quiet: retried tomorrow, shown in diagnostics
+            catch (Exception ex)
+            {
+                // Quiet: retried at the next check and shown in the Security check-up. Said once in the status bar, because
+                // updates can't happen until it's fixed (for example a missing access token for a private repository).
+                Log.Warn("Automatic update: " + ex.Message);
+                if (!updateProblemShown) { updateProblemShown = true; statusText.Text = "Automatic updates: " + ex.Message; }
+            }
+            finally { autoUpdateBusy = false; }
+        }
+
+        // Automatic installation never replaces a developer build or the copy an automated test runs (unless that test
+        // supplies its own local update service).
+        bool AutoInstallAllowed()
+        {
+            if (Settings.DebugPort > 0 && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CSI_BASTIONBROWSER_UPDATE_API"))) return false;
+            return true;
+        }
+
+        // On closing: install a waiting update (silently, no restart) once this is the last CSI BastionBrowser window.
+        void InstallStagedUpdateOnExit()
+        {
+            if (stagedUpdate == null || installerStarted || selfTestOut != null) return;
+            try
+            {
+                if (Updater.ValidateStaged(stagedUpdate, stagedInfo.Version) != null) { Log.Warn("Staged update no longer valid - not installed."); return; }
+                // Only windows of this installation keep its files in use (another copy elsewhere doesn't).
+                int me = Process.GetCurrentProcess().Id;
+                string myExe = Path.GetFullPath(Application.ExecutablePath);
+                bool otherWindows = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(myExe))
+                    .Any(p => { try { return p.Id != me && p.MainWindowHandle != IntPtr.Zero && string.Equals(Path.GetFullPath(p.MainModule.FileName), myExe, StringComparison.OrdinalIgnoreCase); } catch { return false; } });
+                if (otherWindows) { Log.Info("Update " + stagedInfo.VersionText + " waits: another CSI BastionBrowser window is still open."); return; }
+                installerStarted = true;
+                Updater.LaunchInstaller(stagedUpdate, false);
+                Log.Info("Installing update " + stagedInfo.VersionText + " now that CSI BastionBrowser is closing.");
+            }
+            catch (Exception ex) { Log.Warn("Update on exit not started: " + ex.Message); }
         }
 
         void ShowUpdateAvailable(UpdateInfo info)
@@ -444,6 +690,12 @@ namespace BastionBrowser
                 return;
             }
             if (info == null) { statusText.Text = "You have the latest version."; MessageBox.Show(this, "You have the latest version of CSI BastionBrowser (" + Version + ").", "CSI BastionBrowser - updates", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            if (stagedUpdate != null && stagedInfo.Version >= info.Version && Updater.ValidateStaged(stagedUpdate, stagedInfo.Version) == null)
+            {
+                if (MessageBox.Show(this, "CSI BastionBrowser " + stagedInfo.VersionText + " is already downloaded and verified.\n\nRestart now to install it? Your tabs reopen. (Otherwise it installs when you close the browser.)",
+                    "CSI BastionBrowser - update ready", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) StartInstallerAndClose(stagedUpdate, false);
+                return;
+            }
             ShowUpdateAvailable(info);
             await InstallUpdateAsync(info);
         }
@@ -477,23 +729,56 @@ namespace BastionBrowser
         }
 
         // For a release zip downloaded by hand (or when GitHub can't be reached from here).
-        void InstallFromFile()
+        // Manual (offline) update: browse to a release zip. The newest CSI-BastionBrowser-<version>-win-x64.zip in that folder
+        // is installed, whichever one was picked, after its publisher signature and the checksum of every file are verified.
+        async void InstallFromFile()
         {
-            using (var dlg = new OpenFileDialog { Title = "Choose a CSI BastionBrowser release zip", Filter = "CSI BastionBrowser release (*.zip)|*.zip" })
+            string[] picked;
+            using (var dlg = new OpenFileDialog
+            {
+                Title = "Choose a CSI BastionBrowser release zip - the newest version in that folder is installed",
+                Filter = "CSI BastionBrowser releases (*-win-x64.zip)|*-win-x64.zip|All zip files (*.zip)|*.zip",
+                Multiselect = true
+            })
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                try
-                {
-                    string hash = Updater.Sha256(dlg.FileName);
-                    string staged = Updater.Stage(dlg.FileName, null);
-                    var v = Updater.StagedVersion(staged);
-                    var answer = MessageBox.Show(this, "This package contains CSI BastionBrowser " + v.Major + "." + v.Minor + "." + v.Build + " (you have " + Version + ").\n\nSHA-256 of the file:\n" + hash +
-                        "\n\nCompare it with the checksum shown for the download on the GitHub release page. Install only if they match.\n\nInstall now? CSI BastionBrowser will restart and reopen your tabs.",
-                        "CSI BastionBrowser - install update from file", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
-                    if (answer == DialogResult.Yes) StartInstallerAndClose(staged, false);
-                }
-                catch (Exception ex) { MessageBox.Show(this, ex.Message, "CSI BastionBrowser - update not installed", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                picked = dlg.FileNames;
             }
+            const string title = "CSI BastionBrowser - install update from file";
+            if (updating) return;
+            updating = true;
+            try
+            {
+                statusText.Text = "Checking the release files...";
+                UseWaitCursor = true;
+                var mu = await Task.Run(() => Updater.StageNewestRelease(picked));
+                UseWaitCursor = false; statusText.Text = "";
+                if (mu.Staged == null)
+                {
+                    var newest = Updater.ReleaseZipsNewestFirst(picked).Select(Updater.ReleaseZipVersion).FirstOrDefault(v => v != null);
+                    bool upToDate = mu.Skipped.Count == 0;
+                    MessageBox.Show(this, (upToDate
+                            ? "You already have the newest version in that folder (you have " + Version + (newest != null ? ", the newest there is " + newest.Major + "." + newest.Minor + "." + newest.Build : "") + ")."
+                            : "None of the newer releases in that folder can be installed:\n\n" + string.Join("\n\n", mu.Skipped.Take(5))),
+                        title, MessageBoxButtons.OK, upToDate ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                    return;
+                }
+                string vt = mu.Version.Major + "." + mu.Version.Minor + "." + mu.Version.Build;
+                bool pickedOther = !picked.Any(p => string.Equals(Path.GetFullPath(p), mu.Zip, StringComparison.OrdinalIgnoreCase));
+                string text = "Newest release found: CSI BastionBrowser " + vt + " (you have " + Version + ")." +
+                    (pickedOther ? "\nIt's in the same folder as the file you picked, so it's used instead." : "") +
+                    "\nFile: " + Path.GetFileName(mu.Zip) + "\n\n" +
+                    (mu.Signed
+                        ? "\u2714 Verified: the publisher's signature is valid and every file matches its signed checksum."
+                        : "\u26A0 This package has no publisher signature (releases before 2.2.0 aren't signed). Compare its SHA-256 with the one on the GitHub release page and install only if they match:\n" + mu.Sha256) +
+                    (mu.Skipped.Count > 0 ? "\n\nNot used:\n" + string.Join("\n", mu.Skipped.Take(3)) : "") +
+                    "\n\nInstall now? CSI BastionBrowser will restart and reopen your tabs. Your current version is kept so you can roll back.";
+                var answer = MessageBox.Show(this, text, title, MessageBoxButtons.YesNo, mu.Signed ? MessageBoxIcon.Information : MessageBoxIcon.Warning,
+                    mu.Signed ? MessageBoxDefaultButton.Button1 : MessageBoxDefaultButton.Button2);
+                if (answer == DialogResult.Yes) StartInstallerAndClose(mu.Staged, false);
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "CSI BastionBrowser - update not installed", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            finally { updating = false; UseWaitCursor = false; }
         }
 
         void RollBack()
@@ -666,7 +951,7 @@ namespace BastionBrowser
                 }
                 else exited.TrySetResult(true);
                 foreach (var t in tabs.ToList()) t.Dispose();
-                tabs.Clear(); tabStrip.TabPages.Clear(); current = null;
+                tabs.Clear(); tabStrip.Selected = null; tabStrip.RefreshTabs(); current = null;
                 Env = null;
                 await Task.WhenAny(exited.Task, Task.Delay(6000)); // let the old engine release the profile
                 if (!await CreateEnvironmentAsync()) { Environment.Exit(2); }
@@ -758,7 +1043,7 @@ namespace BastionBrowser
             }
         }
 
-        void SetHealth(string text, Color c) { healthText.Text = text; healthText.ForeColor = c; }
+        void SetHealth(string text, Color c) { healthText.Text = text; healthText.ForeColor = Theme.Map(c); }
 
         public void Heal(string message)
         {
@@ -772,9 +1057,8 @@ namespace BastionBrowser
         {
             if (Env == null) return null;
             var tab = new BrowserTab(content, isPrivate, isPrivate ? insecureAllowedPrivate : insecureAllowed);
-            var page = new TabPage("New tab") { Tag = tab };
             tabs.Add(tab);
-            tabStrip.TabPages.Add(page);
+            tabStrip.RefreshTabs();
             tab.StateChanged += t => { sessionDirty = true; if (t == current) UpdateChrome(false); tabStrip.Invalidate(); if (t.Core != null && !t.IsLoading) RefreshAutocompleteLater(); };
             tab.StatusText += (t, s) => { if (t == current) statusText.Text = s; };
             tab.CloseRequested += t => CloseTab(t);
@@ -789,7 +1073,7 @@ namespace BastionBrowser
             catch (Exception ex)
             {
                 Log.Error("Could not create tab: " + ex.Message);
-                tabs.Remove(tab); tabStrip.TabPages.Remove(page); tab.Dispose();
+                tabs.Remove(tab); tabStrip.RefreshTabs(); tab.Dispose();
                 return null;
             }
             tab.Controller.AcceleratorKeyPressed += (s, e) =>
@@ -818,8 +1102,7 @@ namespace BastionBrowser
             current = tab;
             foreach (var t in tabs) if (t != tab) t.Host.Visible = false;
             tab.Host.Visible = true;
-            var page = tabStrip.TabPages.Cast<TabPage>().FirstOrDefault(p => p.Tag == tab);
-            if (page != null && tabStrip.SelectedTab != page) tabStrip.SelectedTab = page;
+            tabStrip.Selected = tab; tabStrip.Invalidate();
             UpdateChrome(true);
             if (string.IsNullOrEmpty(tab.DisplayUrl)) { address.Focus(); }
             else if (tab.Controller != null) tab.Controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
@@ -831,8 +1114,8 @@ namespace BastionBrowser
             if (idx < 0) return;
             if (!tab.IsPrivate && !string.IsNullOrEmpty(tab.RestoreUrl)) closedTabs.Push(tab.RestoreUrl);
             tabs.RemoveAt(idx);
-            var page = tabStrip.TabPages.Cast<TabPage>().FirstOrDefault(p => p.Tag == tab);
-            if (page != null) tabStrip.TabPages.Remove(page);
+            if (tabStrip.Selected == tab) tabStrip.Selected = null;
+            tabStrip.RefreshTabs();
             tab.Dispose();
             sessionDirty = true;
             if (tabs.Count == 0) { Close(); return; }
@@ -926,7 +1209,8 @@ namespace BastionBrowser
             engine["Advanced ad blocking"] = AdBlock.Status;
             var us = Settings.Current;
             engine["Updates"] = "source " + (Updater.Source(us) ?? "not set") + (us.GetUpdateToken().Length > 0 ? " (access token saved)" : "") +
-                " - automatic check " + (us.AutoUpdateCheckOn ? "on" : "off") + " - last check " + (us.LastUpdateCheck == DateTime.MinValue ? "never" : us.LastUpdateCheck.ToString("g")) +
+                " - " + (us.AutoInstallUpdates ? "installs automatically (checks at start and every " + UpdateCheckHours + " h)" : us.AutoUpdateCheckOn ? "asks before installing" : "automatic updates off") +
+                (stagedInfo != null ? " - " + stagedInfo.VersionText + " downloaded, installs on close" : "") + " - last check " + (us.LastUpdateCheck == DateTime.MinValue ? "never" : us.LastUpdateCheck.ToString("g")) +
                 (Updater.Available != null ? " - version " + Updater.Available.VersionText + " available" : "") + (Updater.LastError != null ? " - last problem: " + Updater.LastError : "") +
                 " - previous version kept: " + (Updater.BackupVersion() ?? "none");
             engine["Private DNS relay"] = LocalProxy.Stats() + (relayDisabled ? " (disabled by self-healing: network blocks it)" : "");
@@ -1035,37 +1319,53 @@ namespace BastionBrowser
             reloadBtn.Text = t.IsLoading ? "\uE711" : "\uE72C";
             starBtn.Text = Store.Bookmarks.Any(b => b.Url == t.DisplayUrl) ? "\uE735" : "\uE734";
             Text = (t.IsPrivate ? "[Private] " : "") + t.Title + " - CSI BastionBrowser";
-            shieldBtn.Invalidate();
+            UpdateShieldWidth();
+            starBtn.Invalidate(); reloadBtn.Invalidate();
         }
 
+        Font ChipFont { get { return Theme.PxFont(shieldBtn, "Segoe UI Semibold", 9.25f); } }
+        Font ChipIconFont { get { return Theme.PxFont(shieldBtn, Theme.IconFont, 10f); } }
+
+        // The site-security chip at the left of the address bar: coloured icon + short label on a tinted pill.
         void PaintShield(object sender, PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(shieldBtn.BackColor == Color.Transparent ? Color.White : shieldBtn.BackColor);
+            g.Clear(omni != null ? omni.Fill : Theme.P.Omnibox);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             string glyph, label; Color col;
             ShieldState(current, out glyph, out label, out col);
-            using (var bg = new SolidBrush(Color.FromArgb(28, col)))
-            using (var path = RoundRect(new Rectangle(0, 2, shieldBtn.Width - 1, shieldBtn.Height - 5), 12))
+            using (var bg = new SolidBrush(Color.FromArgb(Theme.P.Dark ? 46 : 30, col)))
+            using (var path = Theme.RoundRect(new RectangleF(0, 0, shieldBtn.Width - 1, shieldBtn.Height - 1), (shieldBtn.Height - 1) / 2f))
                 g.FillPath(bg, path);
-            TextRenderer.DrawText(g, glyph, new Font(IconFont, 10.5f), new Rectangle(6, 0, 24, shieldBtn.Height), col, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
-            TextRenderer.DrawText(g, label, new Font("Segoe UI Semibold", 9.5f), new Rectangle(30, 0, shieldBtn.Width - 32, shieldBtn.Height), col, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, glyph, ChipIconFont, new Rectangle(Theme.Px(shieldBtn, 6), 0, Theme.Px(shieldBtn, 22), shieldBtn.Height), col, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, label, ChipFont, new Rectangle(Theme.Px(shieldBtn, 30), 0, shieldBtn.Width - Theme.Px(shieldBtn, 34), shieldBtn.Height), col, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        }
+
+        // The chip is as wide as its label (no more "CSI BastionBrow...").
+        void UpdateShieldWidth()
+        {
+            string glyph, label; Color col;
+            ShieldState(current, out glyph, out label, out col);
+            int w = Math.Min(Theme.Px(shieldBtn, 200), Theme.Px(shieldBtn, 42) + TextRenderer.MeasureText(label, ChipFont, Size.Empty, TextFormatFlags.NoPadding).Width);
+            if (shieldBtn.Width != w) { shieldBtn.Width = w; if (omni != null) omni.PerformLayout(); }
+            shieldBtn.Invalidate();
         }
 
         static void ShieldState(BrowserTab t, out string glyph, out string label, out Color col)
         {
-            glyph = "\uE72E"; label = "Secure"; col = Color.SeaGreen;
-            if (t == null || t.IsInternal || string.IsNullOrEmpty(t.DisplayUrl)) { glyph = "\uE83D"; label = t != null && t.IsPrivate ? "Private" : "CSI BastionBrowser"; col = t != null && t.IsPrivate ? Color.MediumPurple : Color.SlateGray; return; }
+            var p = Theme.P;
+            glyph = "\uE72E"; label = "Secure"; col = p.Good;
+            if (t == null || t.IsInternal || string.IsNullOrEmpty(t.DisplayUrl)) { glyph = t != null && t.IsPrivate ? "\uE727" : "\uEA18"; label = t != null && t.IsPrivate ? "Private" : "CSI BastionBrowser"; col = t != null && t.IsPrivate ? p.Purple : p.Blue; return; }
             var s = t.Security;
-            if (s == null) { if (!t.DisplayUrl.StartsWith("https:")) { glyph = "\uE7BA"; label = "Not secure"; col = Color.Firebrick; } return; }
+            if (s == null) { if (!t.DisplayUrl.StartsWith("https:")) { glyph = "\uE7BA"; label = "Not secure"; col = p.Bad; } return; }
             switch (s.Level)
             {
-                case "quantum": glyph = "\uE83D"; label = "Quantum-safe"; col = Color.SeaGreen; break;
+                case "quantum": glyph = "\uEA18"; label = "Quantum-safe"; col = p.Good; break;
                 case "secure": label = "Secure"; break;
-                case "inspected": glyph = "\uE7BA"; label = "Inspected"; col = Color.DarkOrange; break;
-                default: glyph = "\uE7BA"; label = "Not secure"; col = Color.Firebrick; break;
+                case "inspected": glyph = "\uE7BA"; label = "Inspected"; col = p.Warn; break;
+                default: glyph = "\uE7BA"; label = "Not secure"; col = p.Bad; break;
             }
         }
-
         static System.Drawing.Drawing2D.GraphicsPath RoundRect(Rectangle r, int rad)
         {
             var p = new System.Drawing.Drawing2D.GraphicsPath();
@@ -1102,51 +1402,22 @@ namespace BastionBrowser
             }
             body += "\n\nTrackers blocked on this page: " + t.BlockedOnPage;
 
-            var panel = new Panel { Width = 430, Padding = new Padding(14), BackColor = Color.White };
-            var title = new Label { Text = label, Font = new Font("Segoe UI Semibold", 13f), ForeColor = col, AutoSize = false, Width = 400, Height = 30, Location = new Point(14, 10) };
-            var text = new Label { Text = body, Font = new Font("Segoe UI", 10f), AutoSize = false, Location = new Point(14, 44), MaximumSize = new Size(400, 0), Width = 400 };
-            text.Height = TextRenderer.MeasureText(body, text.Font, new Size(400, 0), TextFormatFlags.WordBreak).Height + 10;
-            var link = new LinkLabel { Text = "Full connection & certificate details", AutoSize = true, Location = new Point(14, text.Bottom + 6), Font = new Font("Segoe UI", 10f) };
+            // Sized for the screen's DPI; fonts are in pixels for the same reason (see Theme.PxFont).
+            Func<int, int> px = v => Theme.Px(this, v);
+            var titleFont = Theme.PxFont(this, "Segoe UI Semibold", 13f);
+            var textFont = Theme.PxFont(this, "Segoe UI", 10f);
+            var panel = new Panel { Width = px(430), Padding = new Padding(px(14)), BackColor = Theme.P.MenuBg, ForeColor = Theme.P.Text };
+            var title = new Label { Text = label, Font = titleFont, ForeColor = col, AutoSize = false, Width = px(400), Location = new Point(px(14), px(10)), UseMnemonic = false };
+            title.Height = TextRenderer.MeasureText(label, titleFont).Height + px(4);
+            var text = new Label { Text = body, Font = textFont, AutoSize = false, Location = new Point(px(14), title.Bottom + px(4)), MaximumSize = new Size(px(400), 0), Width = px(400), UseMnemonic = false };
+            text.Height = TextRenderer.MeasureText(body, textFont, new Size(px(400), 0), TextFormatFlags.WordBreak).Height + px(10);
+            var link = new LinkLabel { Text = "Full connection & certificate details", AutoSize = true, UseMnemonic = false, Location = new Point(px(14), text.Bottom + px(6)), Font = textFont, LinkColor = Theme.P.Accent, ActiveLinkColor = Theme.P.Accent };
             panel.Controls.AddRange(new Control[] { title, text, link });
-            panel.Height = link.Bottom + 16;
-            var dd = new ToolStripDropDown { Padding = Padding.Empty };
+            panel.Height = link.Bottom + px(16);
+            var dd = new ToolStripDropDown { Padding = Padding.Empty, Renderer = Theme.Renderer, BackColor = Theme.P.MenuBg };
             dd.Items.Add(new ToolStripControlHost(panel) { Margin = Padding.Empty, Padding = Padding.Empty, AutoSize = false, Size = panel.Size });
             link.Click += async delegate { dd.Close(); await OpenTab("bastion://diagnostics", false); };
             dd.Show(shieldBtn, new Point(0, shieldBtn.Height));
-        }
-
-        // ================================================================== Tab strip drawing
-        void DrawTab(object sender, DrawItemEventArgs e)
-        {
-            if (e.Index < 0 || e.Index >= tabStrip.TabPages.Count) return;
-            var tab = tabStrip.TabPages[e.Index].Tag as BrowserTab;
-            var r = tabStrip.GetTabRect(e.Index);
-            bool sel = e.Index == tabStrip.SelectedIndex;
-            var bg = sel ? Color.White : (tab != null && tab.IsPrivate ? Color.FromArgb(226, 218, 245) : Color.FromArgb(222, 226, 233));
-            using (var b = new SolidBrush(bg)) e.Graphics.FillRectangle(b, r);
-            if (tab == null) return;
-            if (tab.IsPrivate) using (var p = new SolidBrush(Color.MediumPurple)) e.Graphics.FillRectangle(p, r.X, r.Bottom - 3, r.Width, 3);
-            var iconRect = new Rectangle(r.X + 8, r.Y + (r.Height - 16) / 2, 16, 16);
-            if (tab.IsLoading) TextRenderer.DrawText(e.Graphics, "\uE895", new Font(IconFont, 9f), iconRect, Color.SteelBlue, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            else if (tab.Favicon != null) e.Graphics.DrawImage(tab.Favicon, iconRect);
-            else TextRenderer.DrawText(e.Graphics, tab.IsPrivate ? "\uE727" : "\uE774", new Font(IconFont, 9f), iconRect, Color.SlateGray, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(e.Graphics, tab.Title, Font, new Rectangle(r.X + 30, r.Y, r.Width - 58, r.Height), Color.FromArgb(29, 36, 51),
-                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(e.Graphics, "\uE711", new Font(IconFont, 7.5f), CloseRect(r), Color.DimGray, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        }
-
-        static Rectangle CloseRect(Rectangle r) { return new Rectangle(r.Right - 24, r.Y + (r.Height - 18) / 2, 18, 18); }
-
-        void TabMouseDown(object sender, MouseEventArgs e)
-        {
-            for (int i = 0; i < tabStrip.TabPages.Count; i++)
-            {
-                var r = tabStrip.GetTabRect(i);
-                if (!r.Contains(e.Location)) continue;
-                var tab = (BrowserTab)tabStrip.TabPages[i].Tag;
-                if (e.Button == MouseButtons.Middle || (e.Button == MouseButtons.Left && CloseRect(r).Contains(e.Location))) CloseTab(tab);
-                return;
-            }
         }
 
         // ================================================================== Keyboard
@@ -1240,11 +1511,16 @@ namespace BastionBrowser
 
         void ShowSettings()
         {
-            using (var f = new SettingsForm(Settings.Current))
+            // Created system-DPI aware (see Theme.SystemDpi): sharp on the main screen, correctly scaled on any other.
+            using (var f = Theme.SystemDpi(() => new SettingsForm(Settings.Current)))
             {
-                if (f.ShowDialog(this) != DialogResult.OK) return;
+                var answer = Theme.SystemDpi(() => f.ShowDialog(this));
+                Theme.Set(answer == DialogResult.OK ? f.Result.Theme : Settings.Current.Theme);   // the dialog previews themes live
+                if (answer != DialogResult.OK) return;
+                bool updatesWereOff = !Settings.Current.AutoUpdateCheckOn || Updater.Source(Settings.Current) == null;
                 Settings.Current = f.Result;
                 Settings.Current.Save();
+                if (updatesWereOff && Settings.Current.AutoUpdateCheckOn) AutoUpdateTick();   // just switched on: look now
                 Blocklist.Load();
                 BeginInvoke((Action)(async () =>
                 {
@@ -1304,7 +1580,9 @@ namespace BastionBrowser
                 return;
             }
             if (selfTestOut == null) { SaveSession(); Store.SaveAll(); }
+            if (!e.Cancel) InstallStagedUpdateOnExit();
             if (healthTimer != null) healthTimer.Stop();
+            if (updateTimer != null) updateTimer.Stop();
             foreach (var t in tabs.ToList()) t.Dispose();
             base.OnFormClosing(e);
         }

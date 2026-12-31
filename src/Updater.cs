@@ -1,4 +1,4 @@
-// CSI BastionBrowser - updates: checks GitHub releases, downloads the release zip, verifies it (SHA-256 published by GitHub,
+﻿// CSI BastionBrowser - updates: checks GitHub releases, downloads the release zip, verifies it (SHA-256 published by GitHub,
 // package contents and version), installs it with a backup, and can roll back. Nothing is installed unverified.
 using System;
 using System.Collections.Generic;
@@ -178,6 +178,23 @@ namespace BastionBrowser
         // expected = null accepts any version newer than this one (used for "install from file").
         public static string Stage(string zipPath, Version expected)
         {
+            bool signed; return Stage(zipPath, expected, out signed);
+        }
+
+        // signed = true when the package carries a valid publisher signature over the SHA-256 of every file in it.
+        // A package with a signature that doesn't verify is always refused; one without a signature (made before 2.2.0)
+        // is reported as unsigned so the caller can decide (GitHub downloads are covered by GitHub's own checksum).
+        public static string Stage(string zipPath, Version expected, out bool signed)
+        {
+            string dir = StageFiles(zipPath, expected);
+            string sigProblem = UpdateSigning.CheckPackage(dir, out signed);
+            if (sigProblem != null) { try { Directory.Delete(dir, true); } catch { } throw new UpdateException(sigProblem + " Nothing was installed."); }
+            Log.Info("Package " + Path.GetFileName(zipPath) + (signed ? ": publisher signature and file checksums verified." : ": no publisher signature (made before 2.2.0)."));
+            return dir;
+        }
+
+        static string StageFiles(string zipPath, Version expected)
+        {
             string dir = Path.Combine(UpdatesDir, "staged");
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
             Directory.CreateDirectory(dir);
@@ -310,7 +327,7 @@ namespace BastionBrowser
                 string name = Path.GetFileName(f);
                 if (name.EndsWith(".download", StringComparison.OrdinalIgnoreCase) || name.Equals("last-update.json", StringComparison.OrdinalIgnoreCase)) continue;
                 if (!(name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
-                      name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) || name.Equals("install.ps1", StringComparison.OrdinalIgnoreCase))) continue;
+                      name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".exe.config", StringComparison.OrdinalIgnoreCase) || name.Equals("install.ps1", StringComparison.OrdinalIgnoreCase))) continue;
                 CopyWithRetry(f, Path.Combine(to, name));
             }
             string ext = Path.Combine(from, "extensions");
@@ -365,6 +382,58 @@ namespace BastionBrowser
                           : "The last update didn't install: " + Json.Str(r, "message");
             }
             catch { return null; }
+        }
+
+        // ---------------------------------------------------------------- manual (offline) update from release zips
+        // Every release zip is an offline update: browse to it (USB stick, network share, Downloads). The newest
+        // CSI-BastionBrowser-<version>-win-x64.zip in that folder is used, whichever one was picked, so a folder that
+        // collects every release always updates to the latest. Older names (BastionSecureBrowser-*, CSI-Bastion-*) are
+        // versions before 2.1.0 and never newer than this one.
+        static readonly Regex ReleaseZipName = new Regex(@"^CSI-BastionBrowser-(\d+)\.(\d+)\.(\d+)-win-x64\.zip$", RegexOptions.IgnoreCase);
+
+        public static Version ReleaseZipVersion(string path)
+        {
+            var m = ReleaseZipName.Match(Path.GetFileName(path) ?? "");
+            return m.Success ? new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)) : null;
+        }
+
+        // Release zips in the folders of the picked files (and the picked files themselves), newest first.
+        public static List<string> ReleaseZipsNewestFirst(IEnumerable<string> picked)
+        {
+            var all = new List<string>();
+            foreach (var p in picked)
+            {
+                all.Add(Path.GetFullPath(p));
+                try { all.AddRange(Directory.GetFiles(Path.GetDirectoryName(Path.GetFullPath(p)), "*-win-x64.zip")); } catch { }
+            }
+            return all.Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(f => new { f, v = ReleaseZipVersion(f) })
+                .OrderByDescending(x => x.v ?? new Version(0, 0, 0))
+                .Select(x => x.f).ToList();
+        }
+
+        public class ManualUpdate { public string Zip, Staged, Sha256; public Version Version; public bool Signed; public List<string> Skipped = new List<string>(); }
+
+        // Picks, verifies and stages the newest usable release among the picked files and their folders.
+        // Staged is null when nothing newer than this version is there (Skipped then says why).
+        public static ManualUpdate StageNewestRelease(IEnumerable<string> picked)
+        {
+            var result = new ManualUpdate();
+            var current = Current();
+            foreach (var zip in ReleaseZipsNewestFirst(picked))
+            {
+                var named = ReleaseZipVersion(zip);
+                if (named != null && named <= current) break;   // newest first: the rest are older too
+                try
+                {
+                    bool signed;
+                    string staged = Stage(zip, named, out signed);   // named version must match the program inside
+                    result.Zip = zip; result.Staged = staged; result.Version = StagedVersion(staged); result.Signed = signed; result.Sha256 = Sha256(zip);
+                    return result;
+                }
+                catch (UpdateException ex) { result.Skipped.Add(Path.GetFileName(zip) + ": " + ex.Message); Log.Warn("Manual update: skipped " + zip + " - " + ex.Message); }
+            }
+            return result;
         }
 
         // ---------------------------------------------------------------- headless use (scripts, testing)

@@ -1,16 +1,23 @@
-# Installs Bastion Secure Browser for the current user (no admin rights needed) and creates shortcuts.
+# Installs CSI Bastion for the current user (no admin rights needed) and creates shortcuts.
 #   powershell -ExecutionPolicy Bypass -File install.ps1            install / update
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall  remove app and shortcuts (keeps your settings)
 param([switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
-$name    = 'Bastion Secure Browser'
-$target  = Join-Path $env:LOCALAPPDATA 'Programs\BastionSecureBrowser'
+$name    = 'CSI Bastion'
+$exe     = 'CSI-Bastion.exe'
+$target  = Join-Path $env:LOCALAPPDATA 'Programs\CSI-Bastion'
 $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) "$name.lnk"
 $start   = Join-Path ([Environment]::GetFolderPath('Programs')) "$name.lnk"
+# Earlier releases were called "Bastion Secure Browser"; they are cleaned up on install and uninstall.
+$oldTarget = Join-Path $env:LOCALAPPDATA 'Programs\BastionSecureBrowser'
+$oldLinks  = @((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Bastion Secure Browser.lnk'),
+               (Join-Path ([Environment]::GetFolderPath('Programs')) 'Bastion Secure Browser.lnk'))
 
-Get-Process Bastion -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$target*" } | ForEach-Object {
-    Write-Host "Closing running Bastion..."; $_.CloseMainWindow() | Out-Null; if (-not $_.WaitForExit(8000)) { $_.Kill() }
+Get-Process 'CSI-Bastion', 'Bastion' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$target*" -or $_.Path -like "$oldTarget*" } | ForEach-Object {
+    Write-Host "Closing running $name..."; $_.CloseMainWindow() | Out-Null; if (-not $_.WaitForExit(8000)) { $_.Kill() }
 }
+Remove-Item $oldLinks -ErrorAction SilentlyContinue
+if (Test-Path $oldTarget) { Remove-Item $oldTarget -Recurse -Force; Write-Host "Removed the previous version (Bastion Secure Browser)." }
 
 if ($Uninstall) {
     Remove-Item $desktop, $start -ErrorAction SilentlyContinue
@@ -21,22 +28,22 @@ if ($Uninstall) {
 
 # Use the files next to this script: a portable package folder, or the source tree's bin folder.
 $src = $PSScriptRoot
-if (-not (Test-Path (Join-Path $src 'Bastion.exe'))) { $src = Join-Path $PSScriptRoot 'bin' }
-foreach ($f in 'Bastion.exe', 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll') {
+if (-not (Test-Path (Join-Path $src $exe))) { $src = Join-Path $PSScriptRoot 'bin' }
+foreach ($f in $exe, 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll') {
     if (-not (Test-Path (Join-Path $src $f))) { throw "Missing $f in $src - run build.ps1 first." }
 }
 
 New-Item -ItemType Directory -Force $target | Out-Null
-Copy-Item (Join-Path $src '*.exe'), (Join-Path $src '*.dll') $target -Force
+Copy-Item (Join-Path $src $exe), (Join-Path $src '*.dll') $target -Force
 if (Test-Path (Join-Path $PSScriptRoot 'README.md')) { Copy-Item (Join-Path $PSScriptRoot 'README.md') $target -Force }
 
 $shell = New-Object -ComObject WScript.Shell
 foreach ($lnk in $desktop, $start) {
     $s = $shell.CreateShortcut($lnk)
-    $s.TargetPath = Join-Path $target 'Bastion.exe'
+    $s.TargetPath = Join-Path $target $exe
     $s.WorkingDirectory = $target
-    $s.IconLocation = (Join-Path $target 'Bastion.exe') + ',0'
-    $s.Description = 'Secure, self-healing web browser'
+    $s.IconLocation = (Join-Path $target $exe) + ',0'
+    $s.Description = 'CSI Bastion - secure, self-healing web browser'
     $s.Save()
 }
 

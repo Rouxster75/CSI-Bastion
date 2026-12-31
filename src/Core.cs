@@ -1,4 +1,4 @@
-// Bastion Secure Browser - core services: settings, logging, blocklist, URL handling, session.
+// CSI Bastion - core services: settings, logging, blocklist, URL handling, session.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -12,8 +12,11 @@ namespace Bastion
 {
     public static class Paths
     {
-        public static readonly string Root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BastionBrowser");
+        // Data folder (settings, profile, logs). CSI_BASTION_DATA overrides it for portable or side-by-side test runs.
+        // The default keeps the original folder name so existing settings carry over after the rename.
+        public static readonly string Root = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CSI_BASTION_DATA"))
+            ? Path.GetFullPath(Environment.GetEnvironmentVariable("CSI_BASTION_DATA"))
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BastionBrowser");
         public static string Profile { get { return Path.Combine(Root, "Profile"); } }
         public static string Logs { get { return Path.Combine(Root, "Logs"); } }
         public static string SettingsFile { get { return Path.Combine(Root, "settings.json"); } }
@@ -241,7 +244,7 @@ namespace Bastion
 
         // Engine-level hardening switches passed to the Chromium engine.
         // Note: WebView2 ignores Chromium's DoH field-trial switches (verified by smoke test), so encrypted DNS is
-        // provided by Bastion's own private DNS relay (Net.cs) on relayPort.
+        // provided by CSI Bastion's own private DNS relay (Net.cs) on relayPort.
         public string BuildBrowserArguments(bool safeMode, int relayPort)
         {
             var args = new List<string>();

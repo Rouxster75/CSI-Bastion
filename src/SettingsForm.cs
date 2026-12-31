@@ -1,4 +1,4 @@
-// Bastion Secure Browser - friendly settings dialog with one-click presets.
+// CSI Bastion - friendly settings dialog with one-click presets.
 using System;
 using System.Drawing;
 using System.Linq;
@@ -37,7 +37,7 @@ namespace Bastion
 
         public SettingsForm(Settings s)
         {
-            Text = "Bastion settings";
+            Text = "CSI Bastion settings";
             Font = new Font("Segoe UI", 10f);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
@@ -65,8 +65,8 @@ namespace Bastion
 
             Heading("Searching");
             search = Combo("Search engine", Settings.SearchEngines.Keys.ToArray());
-            home = TextField("Home page", "bastion://newtab shows the Bastion start page");
-            restore = Check("Reopen my tabs when Bastion starts", "");
+            home = TextField("Home page", "bastion://newtab shows the CSI Bastion start page");
+            restore = Check("Reopen my tabs when CSI Bastion starts", "");
 
             Heading("Encryption & privacy");
             httpsOnly = Check("HTTPS-Only mode", "Always use encrypted connections, and warn before any unencrypted site.");
@@ -78,7 +78,7 @@ namespace Bastion
             strictTp = Check("Strict tracking prevention", "Blocks most cross-site tracking. A few sites may need you to sign in again.");
             webrtc = Check("Prevent WebRTC from revealing my real IP address", "");
             passwords = Check("Offer to save passwords", "Off by default. A dedicated password manager is safer.");
-            clearExit = Check("Clear cookies, cache and history when I close Bastion", "");
+            clearExit = Check("Clear cookies, cache and history when I close CSI Bastion", "");
 
             Heading("Network routing (advanced)");
             proxy = TextField("Proxy / tunnel", "Leave empty for normal use. Tor: socks5://127.0.0.1:9050   VPN or corporate proxy: http://host:port");
@@ -117,7 +117,7 @@ namespace Bastion
             guard.CheckedChanged += delegate { UpdateGuard(); };
 
             Heading("Stability");
-            gpu = Check("Turn off graphics acceleration", "Use only if pages flicker or crash. Bastion turns this on by itself if needed.");
+            gpu = Check("Turn off graphics acceleration", "Use only if pages flicker or crash. CSI Bastion turns this on by itself if needed.");
 
             Apply(s);
         }

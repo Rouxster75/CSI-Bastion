@@ -1,10 +1,10 @@
-# Bastion Secure Browser
+# CSI Bastion
 
 A full desktop web browser with hardened security, encrypted DNS and self-healing. It is built on the Chromium engine (Microsoft Edge WebView2), so sites render and run at the same speed as Chrome or Edge.
 
 ## Start it
 
-Double-click `bin\Bastion.exe`. That's all you need to do: the secure defaults are already on.
+Double-click `bin\CSI-Bastion.exe`. That's all you need to do: the secure defaults are already on.
 
 To rebuild from source, run `.\build.ps1`. It uses the C# compiler that ships with Windows, so no SDK is needed.
 
@@ -36,7 +36,7 @@ Server setup and a full test plan are in [tools/tunnel-server/README.md](tools/t
 
 ## Work-device guard (off by default)
 
-Bastion detects whether this PC is a work device: domain-joined, Microsoft Entra ID–joined or MDM-enrolled. You'll find the guard under **Settings → Encrypted tunnel → Work-device guard**.
+CSI Bastion detects whether this PC is a work device: domain-joined, Microsoft Entra ID–joined or MDM-enrolled. You'll find the guard under **Settings → Encrypted tunnel → Work-device guard**.
 
 - **Off (default):** the tunnel and encrypted DNS work as on a personal PC. On a work device, Settings shows a warning that these features often break workplace IT policy, and checking that is your responsibility.
 - **On:** on a work device, the tunnel is locked off and the organisation's DNS is used instead of encrypted DNS.
@@ -49,7 +49,7 @@ Either way, TLS inspection by an organisation is detected and shown, and it is n
 - If the engine crashes, it restarts and every tab is restored.
 - If the app crashes, the watchdog relaunches it and restores your session. After repeated crashes it starts in safe mode.
 - Dropped connections are retried automatically (after 1, 2 and 4 seconds). Tabs reload when the network comes back.
-- If a network blocks encrypted DNS, Bastion falls back to normal DNS for that session and retries every 5 minutes.
+- If a network blocks encrypted DNS, CSI Bastion falls back to normal DNS for that session and retries every 5 minutes.
 - If graphics acceleration keeps crashing, it is turned off.
 - Damaged settings or profile files are quarantined and rebuilt.
 - The address bar corrects typos (`htp://`, `.con`, `bbc,co,uk`), tries `www.` when a site isn't found, and otherwise falls back to a search.
@@ -61,8 +61,10 @@ Open **Menu → Security check-up** (Ctrl+Shift+S) and click **Run full security
 To run the same check from the command line:
 
 ```
-Bastion.exe --selftest result.json
+CSI-Bastion.exe --selftest result.json
 ```
+
+Settings, the browser profile and logs are kept in `%LOCALAPPDATA%\BastionBrowser`. That folder name stays the same after the rename to CSI Bastion, so your existing settings carry over. To use a separate data folder, for example for a portable copy or a test run alongside your normal browser, set the `CSI_BASTION_DATA` environment variable to a folder path before starting the app.
 
 ## Keyboard shortcuts
 
@@ -86,8 +88,8 @@ Bastion.exe --selftest result.json
 
 ## Honest limits
 
-- No software is unhackable. Bastion reduces risk; it can't remove all of it. Keep Windows and the WebView2 runtime updated, since the engine updates automatically with Edge.
-- On a managed or corporate network that inspects TLS, the organisation can still see your traffic. Bastion tells you when this is happening and does not try to bypass it.
+- No software is unhackable. CSI Bastion reduces risk; it can't remove all of it. Keep Windows and the WebView2 runtime updated, since the engine updates automatically with Edge.
+- On a managed or corporate network that inspects TLS, the organisation can still see your traffic. CSI Bastion tells you when this is happening and does not try to bypass it.
 - A browser doesn't need its own certificate. Encryption uses the website's certificate. Free CAs such as Let's Encrypt issue certificates only for servers and domains you control, so they belong on your own server or tunnel endpoint, not in the browser.
 
 ## Files

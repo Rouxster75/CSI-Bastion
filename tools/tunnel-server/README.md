@@ -1,19 +1,19 @@
-# Bastion encrypted tunnel: server setup and testing
+# CSI Bastion encrypted tunnel: server setup and testing
 
-**Intended for personal devices and networks.** Personal tunnels usually break workplace IT policy. If you turn on **Settings → Work-device guard** (it's off by default), Bastion locks the tunnel off on work devices: domain-joined, Microsoft Entra ID–joined or MDM-enrolled ones.
+**Intended for personal devices and networks.** Personal tunnels usually break workplace IT policy. If you turn on **Settings → Work-device guard** (it's off by default), CSI Bastion locks the tunnel off on work devices: domain-joined, Microsoft Entra ID–joined or MDM-enrolled ones.
 
 ## How it works
 
 ```
-Bastion ──TLS 1.3 (HTTP/2 CONNECT)──► your server: Caddy + forwardproxy ──► websites
+CSI Bastion ──TLS 1.3 (HTTP/2 CONNECT)──► your server: Caddy + forwardproxy ──► websites
 ```
 
-- Everything Bastion loads travels inside one encrypted connection to your server. Your local network or ISP only sees encrypted traffic going to your server.
+- Everything CSI Bastion loads travels inside one encrypted connection to your server. Your local network or ISP only sees encrypted traffic going to your server.
 - Site names are resolved on the server, so there are no DNS leaks. WebRTC can't bypass the tunnel.
-- The server gets and renews its Let's Encrypt certificate automatically. Bastion checks that certificate every minute and warns you if renewal stops.
+- The server gets and renews its Let's Encrypt certificate automatically. CSI Bastion checks that certificate every minute and warns you if renewal stops.
 - **Kill switch** (on by default): if the tunnel drops, browsing stops rather than going out directly.
-- If the network intercepts the tunnel (shown by a certificate that isn't from a public authority), Bastion never sends your password. It pauses browsing instead.
-- Bastion sends your password only to your tunnel server, never to websites. It's stored encrypted with Windows DPAPI under your account.
+- If the network intercepts the tunnel (shown by a certificate that isn't from a public authority), CSI Bastion never sends your password. It pauses browsing instead.
+- CSI Bastion sends your password only to your tunnel server, never to websites. It's stored encrypted with Windows DPAPI under your account.
 - The server answers anyone without the password as an ordinary website (`probe_resistance`), so scanners can't tell it's a proxy.
 
 ## What you need
@@ -31,7 +31,7 @@ Bastion ──TLS 1.3 (HTTP/2 CONNECT)──► your server: Caddy + forwardprox
 
 2. When it finishes, it prints the **server**, **user name** and **password**.
 
-## Connect Bastion (on a personal PC)
+## Connect CSI Bastion (on a personal PC)
 
 1. Go to **Menu → Settings → Encrypted tunnel**.
 2. Enter the server, user name and password.
@@ -48,9 +48,9 @@ Bastion ──TLS 1.3 (HTTP/2 CONNECT)──► your server: Caddy + forwardprox
 | 3 | End to end | Menu → Security check-up → Run full security check | PASS: tunnel server certificate, tunnel sign-in, traffic exits via tunnel, DNS leak protection |
 | 4 | Real exit address | Open https://www.cloudflare.com/cdn-cgi/trace | `ip=` shows your VPS's address, not your home IP |
 | 5 | DNS leak | Open https://dnsleaktest.com → Extended test | Only your VPS provider's resolvers appear |
-| 6 | Kill switch | On the VPS: `sudo systemctl stop caddy`, then load a new site in Bastion | The page fails to load. Nothing goes out directly. Within a minute the status shows the server as unreachable. |
+| 6 | Kill switch | On the VPS: `sudo systemctl stop caddy`, then load a new site in CSI Bastion | The page fails to load. Nothing goes out directly. Within a minute the status shows the server as unreachable. |
 | 7 | Self-healing | `sudo systemctl start caddy` | Within about a minute the status returns to connected and pages load again, with no restart needed |
-| 8 | No kill switch | Untick Kill switch, then repeat test 6 | After 2 failed checks Bastion browses directly and warns you. It switches back to the tunnel automatically. |
+| 8 | No kill switch | Untick Kill switch, then repeat test 6 | After 2 failed checks CSI Bastion browses directly and warns you. It switches back to the tunnel automatically. |
 | 9 | Certificate renewal | On the VPS: `journalctl -u caddy \| grep -i renew` | Caddy renews automatically about 30 days before the certificate expires |
 
 ## Troubleshooting
@@ -59,5 +59,5 @@ Bastion ──TLS 1.3 (HTTP/2 CONNECT)──► your server: Caddy + forwardprox
 |---|---|
 | "server unreachable" | Check the VPS is running, port 443 is open, and the domain's DNS record points at it. |
 | "invalid server certificate" | The certificate isn't issued yet or the domain is wrong. Run `journalctl -u caddy -f`. |
-| "network is intercepting it" | You're on a network that decrypts TLS. Bastion won't send your password there. Use a different network. |
-| Change the password | Edit `/etc/caddy/Caddyfile`, run `sudo systemctl reload caddy`, then update Bastion's settings. |
+| "network is intercepting it" | You're on a network that decrypts TLS. CSI Bastion won't send your password there. Use a different network. |
+| Change the password | Edit `/etc/caddy/Caddyfile`, run `sudo systemctl reload caddy`, then update CSI Bastion's settings. |

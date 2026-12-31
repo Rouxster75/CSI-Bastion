@@ -1,4 +1,4 @@
-// Bastion Secure Browser - entry point with a watchdog that restarts the browser if it ever crashes.
+// CSI Bastion - entry point with a watchdog that restarts the browser if it ever crashes.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -7,9 +7,9 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyTitle("Bastion Secure Browser")]
-[assembly: System.Reflection.AssemblyProduct("Bastion Secure Browser")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyTitle("CSI Bastion")]
+[assembly: System.Reflection.AssemblyProduct("CSI Bastion")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
 
 namespace Bastion
 {
@@ -24,7 +24,7 @@ namespace Bastion
             int st = a.IndexOf("--selftest");
             if (st >= 0) selfTest = st + 1 < a.Count ? Path.GetFullPath(a[st + 1]) : Path.Combine(Paths.Root, "selftest.json");
 
-            // A web address on the command line (e.g. "Open with Bastion") is opened in a new tab.
+            // A web address on the command line (e.g. "Open with CSI Bastion") is opened in a new tab.
             string url = a.Where((x, i) => !x.StartsWith("--") && (i == 0 || a[i - 1] != "--selftest")).FirstOrDefault();
             if (!a.Contains("--child") && !a.Contains("--no-watchdog") && selfTest == null)
                 return Watchdog(a, url);
@@ -64,12 +64,12 @@ namespace Bastion
                     {
                         safe = true;
                         Log.Error("Watchdog: repeated crashes - switching to safe mode.");
-                        MessageBox.Show("Bastion crashed several times, so it is restarting in safe mode (graphics acceleration and encrypted DNS off).\n\nYour tabs will be restored.",
-                            "Bastion recovered", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        MessageBox.Show("CSI Bastion crashed several times, so it is restarting in safe mode (graphics acceleration and encrypted DNS off).\n\nYour tabs will be restored.",
+                            "CSI Bastion recovered", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }
                     else if (crashes.Count >= 6)
                     {
-                        MessageBox.Show("Bastion keeps crashing. Please check the log folder:\n" + Paths.Logs, "Bastion", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show("CSI Bastion keeps crashing. Please check the log folder:\n" + Paths.Logs, "CSI Bastion", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return 1;
                     }
                     Thread.Sleep(700);
@@ -92,11 +92,11 @@ namespace Bastion
             };
             AppDomain.CurrentDomain.UnhandledException += (s, e) =>
             {
-                Log.Error("FATAL: " + e.ExceptionObject + " - the watchdog will restart Bastion.");
+                Log.Error("FATAL: " + e.ExceptionObject + " - the watchdog will restart CSI Bastion.");
             };
 
             Log.Prune();
-            Log.Info("Bastion " + MainForm.Version + " starting" + (restore ? " (restore)" : "") + (safeMode ? " (safe mode)" : "") + (selfTest != null ? " (self-test)" : ""));
+            Log.Info("CSI Bastion " + MainForm.Version + " starting" + (restore ? " (restore)" : "") + (safeMode ? " (safe mode)" : "") + (selfTest != null ? " (self-test)" : ""));
             Settings.Load();
             Blocklist.Load();
             Store.Load();
@@ -107,7 +107,7 @@ namespace Bastion
             Application.Run(form);
 
             if (selfTest == null) { try { File.Delete(Paths.RunningMarker); } catch { } }
-            Log.Info("Bastion closed normally.");
+            Log.Info("CSI Bastion closed normally.");
             return Environment.ExitCode;
         }
     }

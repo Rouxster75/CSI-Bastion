@@ -1,4 +1,4 @@
-// Bastion Secure Browser - encrypted tunnel support: managed-device guard and tunnel health monitor.
+// CSI Bastion - encrypted tunnel support: managed-device guard and tunnel health monitor.
 // The tunnel itself is Chromium's native HTTPS proxy (TLS 1.3 to a server you control, e.g. Caddy + forwardproxy).
 using System;
 using System.IO;
@@ -13,7 +13,7 @@ using Microsoft.Win32;
 namespace Bastion
 {
     // Work devices are managed by an organisation whose IT policy normally forbids personal tunnels/VPNs.
-    // Bastion refuses to run its tunnel on them, by design.
+    // CSI Bastion refuses to run its tunnel on them, by design.
     public static class ManagedDevice
     {
         static string reason; static bool checkedOnce;

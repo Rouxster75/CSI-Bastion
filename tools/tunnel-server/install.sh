@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Bastion tunnel server: Caddy + forwardproxy, an HTTPS (TLS 1.3) forward proxy with automatic Let's Encrypt certificates.
+# CSI Bastion tunnel server: Caddy + forwardproxy, an HTTPS (TLS 1.3) forward proxy with automatic Let's Encrypt certificates.
 # Run on a fresh Ubuntu/Debian VPS that YOU own, after pointing a DNS A/AAAA record for your domain at it:
 #   sudo bash install.sh tunnel.example.com you@example.com
-# Prints the server / user name / password to enter in Bastion > Settings > Encrypted tunnel.
+# Prints the server / user name / password to enter in CSI Bastion > Settings > Encrypted tunnel.
 set -euo pipefail
 
 DOMAIN="${1:?usage: sudo bash install.sh <domain> <email>}"
@@ -71,7 +71,7 @@ chmod 640 /etc/caddy/Caddyfile
 echo "==> Installing the service (Caddy renews the certificate automatically)"
 cat > /etc/systemd/system/caddy.service <<'EOF'
 [Unit]
-Description=Caddy (Bastion tunnel server)
+Description=Caddy (CSI Bastion tunnel server)
 After=network-online.target
 Wants=network-online.target
 
@@ -109,7 +109,7 @@ done
 echo
 if [ "${OK:-0}" = "1" ]; then echo "Tunnel server is running with a valid certificate."; else echo "Caddy is running but the certificate isn't ready yet - check: journalctl -u caddy -f"; fi
 echo "------------------------------------------------------------"
-echo " Enter these in Bastion > Settings > Encrypted tunnel:"
+echo " Enter these in CSI Bastion > Settings > Encrypted tunnel:"
 echo "   Tunnel server : ${DOMAIN}"
 echo "   User name     : ${PROXY_USER}"
 echo "   Password      : ${PROXY_PASS}"

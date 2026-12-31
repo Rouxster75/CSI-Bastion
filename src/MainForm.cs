@@ -1,4 +1,4 @@
-// Bastion Secure Browser - main window: tabs, toolbar, security badge, menus, health monitoring and self-healing.
+// CSI Bastion - main window: tabs, toolbar, security badge, menus, health monitoring and self-healing.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -14,7 +14,7 @@ namespace Bastion
 {
     public class MainForm : Form
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
         public CoreWebView2Environment Env;
         readonly List<BrowserTab> tabs = new List<BrowserTab>();
         readonly Stack<string> closedTabs = new Stack<string>();
@@ -48,7 +48,7 @@ namespace Bastion
         {
             this.startUrl = startUrl;
             this.restore = restore; this.safeMode = safeMode; this.selfTestOut = selfTestOut;
-            Text = "Bastion Secure Browser";
+            Text = "CSI Bastion";
             Width = 1380; Height = 900;
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Segoe UI", 9.5f);
@@ -196,10 +196,10 @@ namespace Bastion
             add("Clear browsing data", "Ctrl+Shift+Del", () => ClearData());
             add("Developer tools", "F12", () => { if (current != null && current.Core != null) current.Core.OpenDevToolsWindow(); });
             mainMenu.Items.Add(new ToolStripSeparator());
-            add("About Bastion", "", () => MessageBox.Show(this,
-                "Bastion Secure Browser " + Version + "\n\nEngine: Chromium (Microsoft Edge WebView2) " + (Env != null ? Env.BrowserVersionString : "") +
+            add("About CSI Bastion", "", () => MessageBox.Show(this,
+                "CSI Bastion " + Version + "\n\nEngine: Chromium (Microsoft Edge WebView2) " + (Env != null ? Env.BrowserVersionString : "") +
                 "\n\nHardened defaults: HTTPS-Only, encrypted DNS, post-quantum TLS, tracker blocking, strict certificate checks, site isolation, self-healing.",
-                "About Bastion", MessageBoxButtons.OK, MessageBoxIcon.Information));
+                "About CSI Bastion", MessageBoxButtons.OK, MessageBoxIcon.Information));
             add("Exit", "", () => Close());
         }
 
@@ -279,7 +279,7 @@ namespace Bastion
             bool wantRestore = (restore || Settings.Current.RestoreSession) && session != null && session.Tabs != null && session.Tabs.Count > 0;
             if (wantRestore)
             {
-                if (restore) Heal("Bastion closed unexpectedly last time - your tabs were restored.");
+                if (restore) Heal("CSI Bastion closed unexpectedly last time - your tabs were restored.");
                 foreach (var u in session.Tabs) await OpenTab(u, false, false);
                 if (tabs.Count > 0) SelectTab(tabs[Math.Max(0, Math.Min(session.Selected, tabs.Count - 1))]);
             }
@@ -339,7 +339,7 @@ namespace Bastion
                     DohResolver.Mode = "automatic";   // this session only - re-checked at every start
                     if (dohNoticeShown) return;
                     dohNoticeShown = true;
-                    Heal("Your encrypted DNS provider is blocked on this network (" + ex.Message + "), so Bastion is using normal DNS for this session and will retry every 5 minutes.");
+                    Heal("Your encrypted DNS provider is blocked on this network (" + ex.Message + "), so CSI Bastion is using normal DNS for this session and will retry every 5 minutes.");
                 }
             }
         }
@@ -354,7 +354,7 @@ namespace Bastion
                     BeginInvoke((Action)(async () =>
                     {
                         relayDisabled = true;
-                        Heal("This network doesn't allow Bastion's private DNS relay, so the engine now connects directly. Pages will keep working.");
+                        Heal("This network doesn't allow CSI Bastion's private DNS relay, so the engine now connects directly. Pages will keep working.");
                         await RestartEngineAsync("relay blocked by network");
                     }));
                 }
@@ -378,8 +378,8 @@ namespace Bastion
                 }
                 catch (WebView2RuntimeNotFoundException)
                 {
-                    MessageBox.Show(this, "Bastion needs the Microsoft Edge WebView2 Runtime, which is missing on this PC.\n\n" +
-                        "Install it (free) from:\nhttps://developer.microsoft.com/microsoft-edge/webview2/", "Bastion", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, "CSI Bastion needs the Microsoft Edge WebView2 Runtime, which is missing on this PC.\n\n" +
+                        "Install it (free) from:\nhttps://developer.microsoft.com/microsoft-edge/webview2/", "CSI Bastion", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return false;
                 }
                 catch (Exception ex)
@@ -404,7 +404,7 @@ namespace Bastion
                 }
                 await Task.Delay(800);
             }
-            MessageBox.Show(this, "Bastion's engine could not start. Details are in the log folder:\n" + Paths.Logs, "Bastion", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, "CSI Bastion's engine could not start. Details are in the log folder:\n" + Paths.Logs, "CSI Bastion", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
 
@@ -476,7 +476,7 @@ namespace Bastion
             {
                 dohHealed = true;
                 DohResolver.Mode = "automatic";   // this session only
-                Heal("This network blocks encrypted DNS, so Bastion switched to automatic mode (encrypted whenever the network allows).");
+                Heal("This network blocks encrypted DNS, so CSI Bastion switched to automatic mode (encrypted whenever the network allows).");
                 if (tab.Core != null) tab.Core.Reload();
             }
             else
@@ -633,7 +633,7 @@ namespace Bastion
                     case "diagnostics": ShowDiagnostics(tab); break;
                     case "history": tab.ShowInternal("bastion://history", "History", Pages.History(null)); break;
                     case "settings": tab.ShowInternal("", "New tab", Pages.NewTab(tab.IsPrivate, false), "bastion://newtab"); BeginInvoke((Action)ShowSettings); break;
-                    default: tab.ShowInternal(url, "Not found", Pages.Message("Page not found", "Bastion has no page called '" + page + "'.")); break;
+                    default: tab.ShowInternal(url, "Not found", Pages.Message("Page not found", "CSI Bastion has no page called '" + page + "'.")); break;
                 }
                 return;
             }
@@ -678,7 +678,7 @@ namespace Bastion
         void ShowDiagnostics(BrowserTab tab)
         {
             var engine = new Dictionary<string, string>();
-            engine["Bastion version"] = Version + (safeMode ? " (safe mode)" : "");
+            engine["CSI Bastion version"] = Version + (safeMode ? " (safe mode)" : "");
             engine["Engine"] = "Chromium via Microsoft Edge WebView2 " + (Env != null ? Env.BrowserVersionString : "not running");
             engine["WebView2 SDK"] = typeof(CoreWebView2Environment).Assembly.GetName().Version.ToString();
             engine["Hardening flags"] = CurrentArgs();
@@ -725,7 +725,7 @@ namespace Bastion
                     if (tabs.Contains(tab)) ShowDiagnostics(tab);
                     break;
                 case "copy":
-                    var lines = new List<string> { "Bastion " + Version + " report " + DateTime.Now, "Engine " + (Env != null ? Env.BrowserVersionString : "-"),
+                    var lines = new List<string> { "CSI Bastion " + Version + " report " + DateTime.Now, "Engine " + (Env != null ? Env.BrowserVersionString : "-"),
                         "Flags " + CurrentArgs() };
                     if (lastSelfTest != null) lines.AddRange(lastSelfTest.Select(x => x.Status + "  " + x.Name + ": " + x.Detail));
                     lines.AddRange(Healing);
@@ -774,7 +774,7 @@ namespace Bastion
             fwdBtn.Enabled = t.Core != null && t.Core.CanGoForward;
             reloadBtn.Text = t.IsLoading ? "\uE711" : "\uE72C";
             starBtn.Text = Store.Bookmarks.Any(b => b.Url == t.DisplayUrl) ? "\uE735" : "\uE734";
-            Text = (t.IsPrivate ? "[Private] " : "") + t.Title + " - Bastion";
+            Text = (t.IsPrivate ? "[Private] " : "") + t.Title + " - CSI Bastion";
             shieldBtn.Invalidate();
         }
 
@@ -794,7 +794,7 @@ namespace Bastion
         static void ShieldState(BrowserTab t, out string glyph, out string label, out Color col)
         {
             glyph = "\uE72E"; label = "Secure"; col = Color.SeaGreen;
-            if (t == null || t.IsInternal || string.IsNullOrEmpty(t.DisplayUrl)) { glyph = "\uE83D"; label = t != null && t.IsPrivate ? "Private" : "Bastion"; col = t != null && t.IsPrivate ? Color.MediumPurple : Color.SlateGray; return; }
+            if (t == null || t.IsInternal || string.IsNullOrEmpty(t.DisplayUrl)) { glyph = "\uE83D"; label = t != null && t.IsPrivate ? "Private" : "CSI Bastion"; col = t != null && t.IsPrivate ? Color.MediumPurple : Color.SlateGray; return; }
             var s = t.Security;
             if (s == null) { if (!t.DisplayUrl.StartsWith("https:")) { glyph = "\uE7BA"; label = "Not secure"; col = Color.Firebrick; } return; }
             switch (s.Level)
@@ -824,7 +824,7 @@ namespace Bastion
             string body;
             var s = t.Security;
             if (t.IsInternal || string.IsNullOrEmpty(t.DisplayUrl))
-                body = "This is a built-in Bastion page. It never leaves your computer.";
+                body = "This is a built-in CSI Bastion page. It never leaves your computer.";
             else if (s == null && t.DisplayUrl.StartsWith("https:"))
                 body = "Your connection to " + host + " is encrypted. (Connection details are still loading.)";
             else if (s == null || !s.IsHttps)

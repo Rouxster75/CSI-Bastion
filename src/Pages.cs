@@ -1,4 +1,4 @@
-// Bastion Secure Browser - built-in pages (bastion://...). Plain-English, friendly, no external resources.
+// CSI Bastion - built-in pages (bastion://...). Plain-English, friendly, no external resources.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -47,7 +47,7 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
             var sb = new StringBuilder();
             sb.Append("<div style='text-align:center;margin-top:9vh'>");
             sb.Append("<div style='font-size:46px'>" + (isPrivate ? "&#128374;" : "&#128737;") + "</div>");
-            sb.Append("<h1>" + (isPrivate ? "Private tab" : "Bastion Secure Browser") + "</h1>");
+            sb.Append("<h1>" + (isPrivate ? "Private tab" : "CSI Bastion") + "</h1>");
             sb.Append("<p class='mute'>" + (isPrivate
                 ? "Nothing from this tab is saved: no history, cookies or form data once you close it."
                 : "Search privately with " + H(s.SearchEngine) + " or type an address.") + "</p>");
@@ -56,7 +56,7 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
             sb.Append("<button>Go</button></form></div>");
             if (firstRun)
             {
-                sb.Append("<div class='card'><h2>Welcome! You're protected automatically</h2><p>No setup needed. Bastion is already:</p><ul>" +
+                sb.Append("<div class='card'><h2>Welcome! You're protected automatically</h2><p>No setup needed. CSI Bastion is already:</p><ul>" +
                           "<li>Encrypting every connection (HTTPS-Only), using quantum-resistant key exchange where the website supports it</li>" +
                           "<li>Hiding which sites you visit from your network, by encrypting DNS lookups</li>" +
                           "<li>Blocking trackers, ads that follow you, and crypto-miners</li>" +
@@ -103,7 +103,7 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
         {
             return Page("Not secure", "<div class='card' style='margin-top:10vh'><div style='font-size:40px'>&#9888;&#65039;</div>" +
                 "<h1>" + H(host) + " doesn't support secure connections</h1>" +
-                "<p>Bastion tried to open this site securely, but it only works over an unencrypted connection. " +
+                "<p>CSI Bastion tried to open this site securely, but it only works over an unencrypted connection. " +
                 "Anyone on your network could see or change what you send and receive.</p>" +
                 "<p><b>Don't enter passwords, payment details or personal information on this site.</b></p>" +
                 "<p><button onclick=\"send('back')\">Go back (recommended)</button>" +
@@ -119,8 +119,8 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
                 : reason.Contains("Revoked") ? "Its certificate has been revoked by the issuer."
                 : "Its security certificate couldn't be verified.";
             return Page("Connection blocked", "<div class='card' style='margin-top:10vh'><div style='font-size:40px'>&#128721;</div>" +
-                "<h1>Bastion blocked " + H(host) + "</h1><p>" + H(why) + "</p>" +
-                "<p>Someone could be pretending to be this site to steal your information, so Bastion won't connect. " +
+                "<h1>CSI Bastion blocked " + H(host) + "</h1><p>" + H(why) + "</p>" +
+                "<p>Someone could be pretending to be this site to steal your information, so CSI Bastion won't connect. " +
                 "This protection can't be switched off.</p><p class='mute'>Technical detail: " + H(reason) + "</p>" +
                 "<p><button onclick=\"send('back')\">Go back</button></p></div>");
         }
@@ -161,7 +161,7 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
                                          List<Check> selfTest, bool selfTestRunning, List<string> healing)
         {
             var sb = new StringBuilder();
-            sb.Append("<h1>Security check-up &amp; diagnostics</h1><p class='mute'>Everything Bastion knows about its own health. " +
+            sb.Append("<h1>Security check-up &amp; diagnostics</h1><p class='mute'>Everything CSI Bastion knows about its own health. " +
                       "Problems it finds are fixed automatically where possible and listed under Self-healing.</p>");
             sb.Append("<p><button onclick=\"send('diag:selftest')\"" + (selfTestRunning ? " disabled" : "") + ">" +
                       (selfTestRunning ? "Checking... (about 30 seconds)" : "Run full security check") + "</button>" +

@@ -1,4 +1,4 @@
-// Bastion Secure Browser - private DNS relay.
+// CSI Bastion - private DNS relay.
 // A local SOCKS5 proxy (127.0.0.1 only) that the engine sends connections through. Hostnames are resolved with
 // DNS-over-HTTPS (RFC 8484) so the network never sees plain DNS lookups. Traffic is relayed untouched: TLS stays end-to-end.
 using System;
@@ -80,7 +80,7 @@ namespace Bastion
                         if (Dns.GetHostAddresses(host).Length > 0)
                         {
                             Mode = "automatic";
-                            if (Healed != null) Healed("This network blocks encrypted DNS, so Bastion switched to automatic mode for this session (it re-checks at every start).");
+                            if (Healed != null) Healed("This network blocks encrypted DNS, so CSI Bastion switched to automatic mode for this session (it re-checks at every start).");
                         }
                     }
                     catch { }

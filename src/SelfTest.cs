@@ -1,4 +1,4 @@
-// Bastion Secure Browser - automated security self-test. Runs in a hidden tab and verifies the protections really work.
+// CSI Bastion - automated security self-test. Runs in a hidden tab and verifies the protections really work.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -120,17 +120,17 @@ namespace Bastion
                 if (s0.BlockTrackers)
                 {
                     await Nav(tab, "https://example.com/", 20000);
-                    // (a) Bastion's own blocker: a sentinel domain that only Bastion's list contains.
+                    // (a) CSI Bastion's own blocker: a sentinel domain that only CSI Bastion's list contains.
                     long before = Blocklist.BlockedCount;
                     await Eval(tab, "fetch('https://" + Blocklist.Sentinel + "/t.js',{mode:'no-cors'}).then(function(){return 'loaded'},function(){return 'blocked'})");
                     await Task.Delay(300);
                     bool own = Blocklist.BlockedCount > before;
-                    // (b) Real-world trackers: blocked if the request never completes (by Bastion or the engine's tracking prevention).
+                    // (b) Real-world trackers: blocked if the request never completes (by CSI Bastion or the engine's tracking prevention).
                     string real = await Eval(tab, "Promise.all(['https://www.google-analytics.com/analytics.js','https://securepubads.g.doubleclick.net/tag/js/gpt.js','https://connect.facebook.net/en_US/fbevents.js']" +
                         ".map(function(u){return fetch(u,{mode:'no-cors',cache:'no-store'}).then(function(r){return r.type=='opaque'&&r.status==0?'loaded':'blocked'},function(){return 'blocked'})})).then(function(a){return a.join(',')})");
                     int realBlocked = (real ?? "").Split(',').Count(x => x == "blocked");
                     add("Tracker blocking", own && realBlocked == 3 ? "PASS" : "FAIL",
-                        (own ? "Bastion blocklist active (" + Blocklist.Count.ToString("N0") + " domains)" : "Bastion blocklist did NOT intercept the test request") +
+                        (own ? "CSI Bastion blocklist active (" + Blocklist.Count.ToString("N0") + " domains)" : "CSI Bastion blocklist did NOT intercept the test request") +
                         "; " + realBlocked + "/3 real trackers (Google Analytics, DoubleClick, Facebook Pixel) blocked");
                 }
                 else add("Tracker blocking", "WARN", "turned off in settings");

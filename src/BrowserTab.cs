@@ -1,4 +1,4 @@
-// Bastion Secure Browser - one browser tab: a hardened Chromium (WebView2) instance with its own policies.
+// CSI Bastion - one browser tab: a hardened Chromium (WebView2) instance with its own policies.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -270,7 +270,7 @@ namespace Bastion
             if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out u)) return;
             if (Blocklist.IsBlocked(u.Host))
             {
-                e.Response = Core.Environment.CreateWebResourceResponse(null, 403, "Blocked by Bastion", "");
+                e.Response = Core.Environment.CreateWebResourceResponse(null, 403, "Blocked by CSI Bastion", "");
                 System.Threading.Interlocked.Increment(ref Blocklist.BlockedCount);
                 BlockedOnPage++;
             }
@@ -521,7 +521,7 @@ namespace Bastion
                     else
                     {
                         ShowInternal(DisplayUrl, "Page crashed", Pages.Message("This page keeps crashing",
-                            "Bastion restored it 3 times. It may be broken or using too much memory. Press Reload to try again."));
+                            "CSI Bastion restored it 3 times. It may be broken or using too much memory. Press Reload to try again."));
                     }
                     return;
             }

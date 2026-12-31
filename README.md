@@ -10,7 +10,7 @@ To rebuild from source, run `.\build.ps1`. It uses the C# compiler that ships wi
 
 ## Versions
 
-CSI BastionBrowser uses **MAJOR.MINOR.PATCH** version numbers, kept in the `VERSION` file. The current version is 2.2.1.
+CSI BastionBrowser uses **MAJOR.MINOR.PATCH** version numbers, kept in the `VERSION` file. The current version is 2.3.0.
 
 | Update | When | Example | Command |
 |---|---|---|---|
@@ -74,6 +74,20 @@ Both providers come with:
 
 Server setup and a full test plan are in [tools/tunnel-server/README.md](tools/tunnel-server/README.md). The same tests (kill switch, exit address, DNS leak) apply to NordVPN.
 
+## Private windows with Tor (off by default; personal devices)
+
+**Menu → New private window with Tor** (Alt+Shift+N) opens a separate window that sends every connection through the Tor network, including the lookup of each site's name. Websites and your network can't see your IP address. Turn it on under **Settings → Private windows with Tor**.
+
+- **Tor isn't included.** CSI BastionBrowser uses the Tor you install yourself, so releases and automatic updates never put tor.exe on a PC. It looks for, in order: a tor.exe chosen in Settings, a `tor` folder next to `CSI-BastionBrowser.exe` (the Tor Expert Bundle from torproject.org, unpacked there), and Tor Browser in its usual place. If none is found, it uses a Tor that is already running on this PC (port 9050 or 9150, for example an open Tor Browser).
+- **When it starts Tor itself,** Tor listens only on 127.0.0.1, gives each site its own circuit, and stops when the window closes (or if CSI BastionBrowser crashes). Its settings are written to `%LOCALAPPDATA%\BastionBrowser\Tor\torrc` at every start.
+- **No leaks.** The window's engine is locked to Tor's local SOCKS5 proxy from its first request. It never looks up site names itself, and WebRTC and QUIC can't go around Tor. If Tor isn't connected or stops, pages don't load: there is no direct fallback.
+- **Nothing kept.** All tabs are private. The window's profile (`TorProfile`) is deleted when it closes. It never changes your normal tabs, history, bookmarks or settings. Extensions and SmartScreen are off in it.
+- **Self-healing.** If Tor stops unexpectedly, it is restarted on the same port. **Menu → New Tor circuit** gives new routes and a new exit address. The Tor tab shows connection progress, and **Connection details** shows how the window is connected.
+- **Bridges.** If a network blocks Tor, paste bridge lines from bridges.torproject.org into Settings, one per line. obfs4 and webtunnel bridges need `lyrebird.exe`, and snowflake needs `snowflake-client.exe`, from the Tor Expert Bundle.
+- **Work devices.** With the work-device guard on, Tor windows are blocked on work-managed PCs. With it off, CSI BastionBrowser warns before opening one on a managed PC. Tor is very likely against your organisation's IT policy: use it only on your own PC.
+
+A Tor window is far more private than a normal window, but it isn't Tor Browser: Chromium-based browsers are easier to fingerprint, and sites may ask for captchas because Tor exit addresses are shared. For the strongest anonymity, use Tor Browser. Tor is a trademark of The Tor Project, Inc.; CSI BastionBrowser isn't made or endorsed by The Tor Project.
+
 ## Work-device guard (off by default)
 
 CSI BastionBrowser detects whether this PC is a work device: domain-joined, Microsoft Entra IDâ€“joined or MDM-enrolled. You'll find the guard under **Settings â†’ Encrypted tunnel â†’ Work-device guard**.
@@ -121,6 +135,7 @@ Test hooks for developers (they only work with local addresses, and the Security
 | Ctrl+W | Close tab |
 | Ctrl+Shift+T | Reopen closed tab |
 | Ctrl+Shift+N | New private tab |
+| Alt+Shift+N | New private window with Tor (when turned on) |
 | Ctrl+L | Go to the address bar |
 | Ctrl+Tab | Switch tab |
 | Ctrl+1 to 9 | Jump to a tab |

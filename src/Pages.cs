@@ -7,7 +7,7 @@ using System.Text;
 
 namespace BastionBrowser
 {
-    public static class Pages
+    public static partial class Pages
     {
         static string H(string s) { return WebUtility.HtmlEncode(s ?? ""); }
         static string Js(string s) { return (s ?? "").Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", " ").Replace("<", "\\x3c"); }
@@ -108,6 +108,15 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
                    "<path d='M32 4 L56 13 V30 C56 45 45.5 55.5 32 60 Z' fill='#000' opacity='.12'/>" +
                    "<path d='M21 32 L29 40 L44 24' fill='none' stroke='#fff' stroke-width='5.5' stroke-linecap='round' stroke-linejoin='round'/></svg>";
         }
+        // The CSI BastionBrowser emblem (assets\logo-256.png, embedded by build.ps1); the drawn shield if it is missing.
+        // It sizes itself to the window: about 14 % of the smaller window side, at least 80 and at most 168 CSS pixels
+        // (the 256-pixel image stays sharp on high-DPI screens).
+        public static string Logo(int size, string fallbackColor)
+        {
+            if (string.IsNullOrEmpty(LogoPngBase64)) return ShieldSvg(fallbackColor, size);
+            return "<img id='logo' src='data:image/png;base64," + LogoPngBase64 + "' alt='CSI BastionBrowser' " +
+                   "style='display:inline-block;width:clamp(80px,14vmin,168px);height:auto;aspect-ratio:1/1;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.12)'>";
+        }
         static int Count(string s, string what) { int n = 0, i = 0; while ((i = s.IndexOf(what, i, StringComparison.Ordinal)) >= 0) { n++; i += what.Length; } return n; }
 
         // ------------------------------------------------------------------ New tab
@@ -116,7 +125,7 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
             var s = Settings.Current;
             var sb = new StringBuilder();
             sb.Append("<div style='text-align:center;margin-top:9vh'>");
-            sb.Append("<div aria-hidden='true'>" + ShieldSvg(isPrivate ? "#7b5cd6" : "#2557d6", 64) + "</div>");
+            sb.Append("<div aria-hidden='true'>" + Logo(96, isPrivate ? "#7b5cd6" : "#2557d6") + "</div>");
             sb.Append("<h1>" + (isPrivate ? "Private tab" : "CSI BastionBrowser") + "</h1>");
             sb.Append("<p class='mute'>" + (isPrivate
                 ? "Nothing from this tab is saved: no history, cookies or form data once you close it."
@@ -173,6 +182,58 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
                 sb.Append("</div>");
             }
             return Page(isPrivate ? "Private tab" : "New tab", sb.ToString());
+        }
+
+        // ------------------------------------------------------------------ Private window with Tor
+        static string OnionSvg(int size)
+        {
+            return "<svg width='" + size + "' height='" + size + "' viewBox='0 0 64 64' role='img' aria-label='Tor'>" +
+                   "<circle cx='32' cy='36' r='24' fill='#7b5cd6'/><circle cx='32' cy='36' r='17' fill='none' stroke='#fff' stroke-width='3' opacity='.85'/>" +
+                   "<circle cx='32' cy='36' r='10' fill='none' stroke='#fff' stroke-width='3' opacity='.85'/><circle cx='32' cy='36' r='4' fill='#fff'/>" +
+                   "<path d='M32 12 C30 7 34 4 38 3' fill='none' stroke='#7b5cd6' stroke-width='3.5' stroke-linecap='round'/></svg>";
+        }
+
+        // progress 0-100 while connecting; error = why Tor isn't connected (with a Retry button), or null.
+        public static string TorNewTab(int progress, string status, string source, string error)
+        {
+            var sb = new StringBuilder();
+            bool ready = error == null && progress >= 100;
+            sb.Append("<div style='text-align:center;margin-top:8vh'><div aria-hidden='true'>" + OnionSvg(64) + "</div>");
+            sb.Append("<h1>Private window with Tor</h1>");
+            sb.Append("<p class='mute'>Every page in this window goes through the Tor network, so websites and your network can't see your IP address. " +
+                      "Nothing is saved: the window's cookies, cache and history are deleted when you close it.</p>");
+            if (error != null)
+                sb.Append("<div class='card' style='text-align:left'><h2 class='bad'>Tor isn't connected</h2><p>" + H(error) + "</p>" +
+                          "<p class='mute'>Nothing is sent outside Tor in the meantime: pages simply won't load.</p>" +
+                          "<p><button onclick=\"send('tor:retry')\">Retry</button></p></div>");
+            else if (!ready)
+                sb.Append("<div class='card' style='text-align:left'><h2>Connecting to Tor... " + Math.Max(0, progress) + "%</h2>" +
+                          "<div style='height:8px;border-radius:4px;background:rgba(127,127,127,.2);overflow:hidden'><div style='height:8px;width:" + Math.Max(3, Math.Min(100, progress)) + "%;background:#7b5cd6'></div></div>" +
+                          "<p class='mute'>" + H(status) + "</p><p class='mute'>The first connection can take up to a minute.</p></div>");
+            sb.Append("<form onsubmit=\"send('go:'+document.getElementById('q').value);return false\" style='margin:26px auto;max-width:620px;display:flex;gap:8px'>");
+            sb.Append("<input id='q' " + (ready ? "autofocus " : "") + "autocomplete='off' placeholder='Search or type a web address' style='flex:1;font:inherit;font-size:17px;padding:13px 18px;border-radius:12px;border:1px solid rgba(127,127,127,.35);background:var(--card);color:var(--ink)'>");
+            sb.Append("<button" + (ready ? "" : " disabled title='Waiting for Tor'") + ">Go</button></form></div>");
+            sb.Append("<div class='card'><table>");
+            sb.Append(Row("Tor", ready ? Pill("ok", "Connected") : error != null ? Pill("bad", "Not connected") : Pill("warn", "Connecting " + progress + "%")));
+            sb.Append(Row("Site names (DNS)", Pill("ok", "Looked up by Tor") + " <span class='mute'>never by this PC or your network</span>"));
+            sb.Append(Row("If Tor stops", Pill("ok", "Pages stop") + " <span class='mute'>no direct connection, ever</span>"));
+            sb.Append(Row("Saved", Pill("ok", "Nothing") + " <span class='mute'>deleted when this window closes</span>"));
+            if (!string.IsNullOrEmpty(source)) sb.Append(Row("Tor used", "<span class='mute'>" + H(source) + "</span>"));
+            sb.Append("</table><p><button class='ghost' onclick=\"send('tor:circuit')\">New Tor circuit</button>" +
+                      "<button class='ghost' onclick=\"send('open:diagnostics')\">Connection details</button></p>" +
+                      "<p class='mute' style='font-size:13px'>Good to know: this is far more private than a normal window, but it isn't Tor Browser - " +
+                      "Chromium-based browsers are easier to fingerprint. For the strongest anonymity use Tor Browser. Sites may ask for extra checks (captchas) " +
+                      "because many people share Tor's exit addresses. Don't sign in to accounts you want to keep separate from what you do here.</p></div>");
+            return Page("Tor tab", sb.ToString());
+        }
+
+        public static string TorStatus(Dictionary<string, string> rows)
+        {
+            var sb = new StringBuilder("<h1>Tor connection</h1><p class='mute'>How this private window with Tor is connected. No test traffic is sent to check this.</p><div class='card'><table>");
+            foreach (var kv in rows) sb.Append(Row(H(kv.Key), H(kv.Value)));
+            sb.Append("</table><p><button onclick=\"send('tor:circuit')\">New Tor circuit</button><button class='ghost' onclick=\"send('tor:retry')\">Reconnect Tor</button>" +
+                      "<button class='ghost' onclick=\"send('home')\">Back to the Tor tab</button></p></div>");
+            return Page("Tor connection", sb.ToString());
         }
 
         // ------------------------------------------------------------------ Warnings

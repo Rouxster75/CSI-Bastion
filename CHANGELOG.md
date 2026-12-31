@@ -8,6 +8,21 @@ CSI BastionBrowser uses MAJOR.MINOR.PATCH version numbers:
 
 After a major or minor update, CSI BastionBrowser opens this page once. You can find it again at any time under Menu → What's new.
 
+## 2.3.0 - 2026-12-31 (minor update)
+
+### New
+- **Private windows with Tor (optional, off by default).** Menu → New private window with Tor (Alt+Shift+N) opens a separate window that sends every connection through the Tor network, including the lookup of each site's name. Websites and your network can't see your IP address. Turn it on in Settings → Private windows with Tor.
+- **Nothing leaks if Tor stops.** The Tor window's engine can only reach the internet through Tor. If Tor isn't connected yet, or stops, pages simply don't load: nothing is ever sent directly. WebRTC and QUIC can't go around Tor, and your PC never looks up site names itself.
+- **Nothing is kept.** Every tab in a Tor window is private. Its cookies, cache and history are deleted when the window closes, and it never touches your normal tabs, history, bookmarks or settings. Extensions and SmartScreen are off in Tor windows.
+- **Self-healing.** If Tor stops unexpectedly it is restarted on the same port and pages work again. Menu → New Tor circuit gives you new routes and a new exit address. The Tor tab shows connection progress, and "Connection details" shows exactly how the window is connected.
+- **Uses the Tor you install yourself.** CSI BastionBrowser doesn't include Tor. It finds Tor Browser in its usual place, the Tor Expert Bundle in a "tor" folder next to the program, a tor.exe you choose in Settings, or a Tor that is already running. Bridges (obfs4, webtunnel, snowflake) can be added for networks that block Tor.
+- **Respects work devices.** The work-device guard, when on, blocks Tor windows on work-managed PCs. On a managed PC with the guard off, CSI BastionBrowser warns that Tor is very likely against your organisation's IT policy before it opens one.
+
+A Tor window is far more private than a normal window, but it isn't Tor Browser: Chromium-based browsers are easier to fingerprint. For the strongest anonymity, use Tor Browser.
+
+### Improved
+- **New emblem.** The program icon (taskbar, title bar and the .exe) and the logo on the new tab page are now the round "Securitas Fide Fundata" emblem on a white background, replacing the plain blue shield. On the new tab page the emblem sizes itself to the window and stays sharp on high-resolution screens.
+
 ## 2.2.1 - 2026-12-31 (patch update)
 
 - **Updates come from the official repository out of the box.** Rouxster75/CSI-Bastion is built in as the update source, and automatic updates are on by default ("Install automatically"), so a new copy needs no setup apart from an access token while the repository is private. Settings → Updates shows the repository in use. Type another one to use it instead, or clear the box to go back to the official one.

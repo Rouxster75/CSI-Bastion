@@ -18,6 +18,16 @@ namespace BastionBrowser
         TextBox tunnelServer, tunnelUser, tunnelPass;
         CheckBox guard;
         Label guardNote;
+        CheckBox torOn; TextBox torPath, torBridges; Label torFound; ToolTip torFoundTip;
+
+        void UpdateTorFound()
+        {
+            if (torFound == null) return;
+            string exe = TorService.FindTorExe(new Settings { TorPath = torPath.Text.Trim().Trim('"') });
+            torFound.ForeColor = exe != null ? Color.SeaGreen : Color.DimGray;
+            torFound.Text = exe != null ? "\u2714 Found: " + exe : "No tor.exe found yet (a running Tor is also used).";
+            if (torFoundTip != null) torFoundTip.SetToolTip(torFound, exe ?? "");
+        }
         Control[] tunnelControls;
 
         // With the guard on, a managed PC can't use the tunnel: the controls are locked and the notice explains why.
@@ -178,6 +188,32 @@ namespace BastionBrowser
             provider.SelectedIndexChanged += delegate { UpdateProvider(); };
             guard.CheckedChanged += delegate { UpdateGuard(); };
 
+            Heading("Private windows with Tor");
+            Hint("Opens separate private windows (Menu > New private window with Tor) that send every connection, including the DNS lookup of each site, through the Tor network. Sites and your network can't see your IP address. Uses the Tor you install yourself - CSI BastionBrowser doesn't include it. For the strongest anonymity, use Tor Browser.");
+            if (managed != null)
+            {
+                var torNote = new Label { ForeColor = Color.Firebrick, Location = new Point(D(24), y), MaximumSize = new Size(D(560), 0), AutoSize = true,
+                    Text = "\u26D4 This is a work device (" + managed + "). Tor is very likely against your organisation's IT policy - don't use it here." };
+                body.Controls.Add(torNote); y += torNote.PreferredHeight + D(10);
+            }
+            torOn = Check("Allow private windows with Tor", "Off by default. The work-device guard, when on, blocks them on work-managed PCs.");
+            torPath = TextField("tor.exe (optional)", "Leave empty to look in a 'tor' folder next to CSI BastionBrowser and in Tor Browser's usual place. A Tor that is already running (port 9050 or 9150) is used as well.");
+            var browseTor = new Button { Text = "Browse...", Location = new Point(D(24), y), Width = D(110), Height = D(30) };
+            // One line: a long path ends in "..." (the full path is in the tooltip), so it never runs into the next field.
+            torFound = new Label { Location = new Point(D(144), y + D(6)), Size = new Size(D(440), D(22)), AutoSize = false, AutoEllipsis = true, UseMnemonic = false, ForeColor = Color.DimGray };
+            torFoundTip = new ToolTip();
+            browseTor.Click += delegate
+            {
+                using (var dlg = new OpenFileDialog { Title = "Choose tor.exe", Filter = "Tor (tor.exe)|tor.exe", CheckFileExists = true })
+                    if (dlg.ShowDialog(this) == DialogResult.OK) torPath.Text = dlg.FileName;
+            };
+            torPath.TextChanged += delegate { UpdateTorFound(); };
+            body.Controls.Add(browseTor); body.Controls.Add(torFound); y += D(42);
+            body.Controls.Add(new Label { Text = "Bridges (optional)", Location = new Point(D(24), y + D(4)), AutoSize = true });
+            torBridges = new TextBox { Location = new Point(D(300), y), Width = D(280), Height = D(70), Multiline = true, ScrollBars = ScrollBars.Vertical, WordWrap = false };
+            body.Controls.Add(torBridges); y += D(78);
+            Hint("Only if your network blocks Tor: paste bridge lines from bridges.torproject.org, one per line (obfs4 needs lyrebird.exe from the Tor Expert Bundle).");
+
             Heading("Updates");
             updateMode = Combo("Updates", UpdateModeLabels);
             updateRepo = TextField("Update source", "The GitHub repository updates come from, as owner/name. The official one is " + Updater.DefaultRepo + "; clear the box to go back to it.");
@@ -225,6 +261,7 @@ namespace BastionBrowser
             p.LastVersion = original.LastVersion; p.NewTabProtectionOpen = original.NewTabProtectionOpen; p.Theme = ThemeValue; p.WindowBounds = original.WindowBounds;
             p.UpdateRepo = RepoValue; p.UpdateTokenProtected = original.UpdateTokenProtected; p.UpdateMode = UpdateModeValue; p.AutoCheckUpdates = p.UpdateMode != "off";
             p.LastUpdateCheck = original.LastUpdateCheck; p.SkippedVersion = original.SkippedVersion;
+            p.AllowTorWindows = torOn.Checked; p.TorPath = torPath.Text.Trim(); p.TorBridges = torBridges.Text; p.TorStartTimeoutSeconds = original.TorStartTimeoutSeconds;
             return p;
         }
 
@@ -265,6 +302,10 @@ namespace BastionBrowser
             tunnelPass.Text = "";
             killSwitch.Checked = s.TunnelKillSwitch;
             guard.Checked = s.WorkDeviceGuard;
+            torOn.Checked = s.AllowTorWindows;
+            torPath.Text = s.TorPath ?? "";
+            torBridges.Text = (s.TorBridges ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n");
+            UpdateTorFound();
             provider.SelectedIndex = s.IsNord ? 1 : 0;
             int ci = Array.FindIndex(NordVpn.Countries, c => c[1] == (s.NordCountry ?? ""));
             nordCountry.SelectedIndex = ci < 0 ? 0 : ci;
@@ -291,8 +332,21 @@ namespace BastionBrowser
                     NordServers = original.NordServers, NordServersCountry = original.NordServersCountry, NordServersFetched = original.NordServersFetched,
                     AdvancedAdBlocking = adblock.Checked, LastVersion = original.LastVersion, NewTabProtectionOpen = original.NewTabProtectionOpen, Theme = ThemeValue, WindowBounds = original.WindowBounds,
                     UpdateRepo = RepoValue, UpdateTokenProtected = original.UpdateTokenProtected, UpdateMode = UpdateModeValue, AutoCheckUpdates = UpdateModeValue != "off",
-                    LastUpdateCheck = original.LastUpdateCheck, SkippedVersion = original.SkippedVersion
+                    LastUpdateCheck = original.LastUpdateCheck, SkippedVersion = original.SkippedVersion,
+                    AllowTorWindows = torOn.Checked, TorPath = torPath.Text.Trim().Trim('"'), TorBridges = torBridges.Text.Replace("\r\n", "\n"),
+                    TorStartTimeoutSeconds = original.TorStartTimeoutSeconds
                 };
+                if (r.TorPath.Length > 0 && !r.TorPath.EndsWith("tor.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show(this, "The Tor path must point to tor.exe (or leave it empty).", "Check settings");
+                    e.Cancel = true; return;
+                }
+                int badBridges = r.TorBridges.Split('\n').Count(l => l.Trim().Length > 0 && !l.Trim().StartsWith("#")) - TorService.BridgeLines(r.TorBridges).Count;
+                if (badBridges > 0)
+                {
+                    MessageBox.Show(this, badBridges + " bridge line(s) aren't in the expected form (for example: obfs4 1.2.3.4:443 FINGERPRINT cert=... iat-mode=0). Fix or remove them.", "Check settings");
+                    e.Cancel = true; return;
+                }
                 if (tunnelPass.Text.Length > 0) r.SetTunnelPassword(tunnelPass.Text);
                 if (updateToken.Text.Length > 0) r.SetUpdateToken(updateToken.Text);
                 if (r.UpdateRepo.Length > 0 && !Updater.IsValidRepo(r.UpdateRepo))

@@ -179,6 +179,12 @@ namespace BastionBrowser
         }
         // Last version that ran, to show "What's new" after a major or minor update.
         public string LastVersion { get; set; }
+        // Private windows with Tor (default OFF): the Tor you installed yourself (TorPath, empty = look in the usual places),
+        // optional bridge lines for networks that block Tor, and how long to wait for Tor to connect.
+        public bool AllowTorWindows { get; set; }
+        public string TorPath { get; set; }
+        public string TorBridges { get; set; }
+        public int TorStartTimeoutSeconds { get; set; }
 
         public bool IsNord { get { return TunnelProvider == "nordvpn"; } }
         // Runtime only: which cached NordVPN server is in use (moves on when one is unreachable).
@@ -270,6 +276,10 @@ namespace BastionBrowser
                 AutoCheckUpdates = true,
                 UpdateMode = "auto",
                 SkippedVersion = "",
+                AllowTorWindows = false,
+                TorPath = "",
+                TorBridges = "",
+                TorStartTimeoutSeconds = 120,
             };
         }
 
@@ -310,6 +320,10 @@ namespace BastionBrowser
             // Older settings: an unticked "check automatically" box means off; everything else installs automatically.
             if (UpdateMode != "auto" && UpdateMode != "ask" && UpdateMode != "off") UpdateMode = AutoCheckUpdates == false ? "off" : "auto";
             AutoCheckUpdates = UpdateMode != "off";
+            TorPath = (TorPath ?? "").Trim().Trim('"');
+            if (TorPath.Length > 0 && !TorPath.EndsWith("tor.exe", StringComparison.OrdinalIgnoreCase)) { Log.Warn("Tor path must point to tor.exe; ignored."); TorPath = ""; }
+            if (TorBridges == null) TorBridges = "";
+            if (TorStartTimeoutSeconds < 30 || TorStartTimeoutSeconds > 600) TorStartTimeoutSeconds = 120;
             if (TunnelEnabled && !IsNord && TunnelHost == null) { Log.Warn("Tunnel server address is invalid; tunnel disabled."); TunnelEnabled = false; }
             if (Proxy == null) Proxy = "";
             Proxy = Proxy.Trim();

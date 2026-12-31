@@ -1,4 +1,4 @@
-# Downloads uBlock Origin Lite (MV3, GPL-3.0, https://github.com/uBlockOrigin/uBOL-home) for CSI Bastion's
+# Downloads uBlock Origin Lite (MV3, GPL-3.0, https://github.com/uBlockOrigin/uBOL-home) for CSI BastionBrowser's
 # advanced ad blocking, verifies its SHA-256 against the pinned value and unpacks it to vendor\ubol.
 # build.ps1 runs this automatically when vendor\ubol is missing. To move to a newer release, update both values below
 # from the release page (GitHub shows the sha256 digest of every asset).

@@ -1,12 +1,32 @@
 # Changelog
 
-CSI Bastion uses MAJOR.MINOR.PATCH version numbers:
+CSI BastionBrowser uses MAJOR.MINOR.PATCH version numbers:
 
 - **Major** (for example 2.0.0): big new features or changed default behaviour.
 - **Minor** (for example 2.1.0): new features and improvements that don't change how you use the browser.
 - **Patch** (for example 2.0.1): fixes only.
 
-After a major or minor update, CSI Bastion opens this page once. You can find it again at any time under Menu → What's new.
+After a major or minor update, CSI BastionBrowser opens this page once. You can find it again at any time under Menu → What's new.
+
+## 2.1.0 - 2026-12-31 (minor update)
+
+The app is now called **CSI BastionBrowser**.
+
+### Fixed
+- **The search box on the new tab page sometimes did nothing.** When you pressed Go or Enter, the start page it replaced was counted as a failed connection. The automatic retry then reloaded the start page over your search a second later. This happened most on networks that inspect traffic, where pages load more slowly. Replaced pages are now ignored, and the retry only repeats the address that actually failed.
+- Starting a new address while a page was still loading could show a wrong "Not secure" page and drop what you typed.
+- After going Back to the start page, its search box and buttons stopped working and the address bar showed a long "data:" address.
+- Pressing Stop no longer counts as a connection problem that gets retried.
+
+### New
+- **Updates.** Menu → Check for updates finds new versions on GitHub. Each download is checked against GitHub's SHA-256 checksum before anything is installed. Your current version is backed up first, so Menu → Roll back can restore it. You can also install an update from a downloaded file. CSI BastionBrowser checks once a day, and you can turn this off in Settings → Updates. A private repository needs a read-only access token.
+- **Tidier new tab page.** "Your protection" is now one line that shows the overall status. Click it to see the details. It opens by itself if something needs your attention and remembers whether you left it open. It works with the keyboard and screen readers.
+- A blue shield logo replaces the emoji (purple in private tabs).
+
+### Improved
+- **Clearer NordVPN problems.** If the server list can't be loaded, CSI BastionBrowser now explains why: the network blocks NordVPN, there's a proxy, the connection is intercepted, NordVPN is down, there are no servers in that country, and so on. It also says what to do. It waits before retrying (an hour when a network blocks NordVPN) and offers to turn the tunnel off when the network refuses it. The Security check-up has a new "Encrypted tunnel" section, and Settings → Test connection checks your sign-in details step by step.
+- Toolbar buttons have names for screen readers.
+- Release packages use standard zip file paths.
 
 ## 2.0.0 - 2026-12-31 (major update)
 

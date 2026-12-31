@@ -1,4 +1,4 @@
-// CSI Bastion - core services: settings, logging, blocklist, URL handling, session.
+// CSI BastionBrowser - core services: settings, logging, blocklist, URL handling, session.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -8,15 +8,23 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
-namespace Bastion
+namespace BastionBrowser
 {
     public static class Paths
     {
-        // Data folder (settings, profile, logs). CSI_BASTION_DATA overrides it for portable or side-by-side test runs.
-        // The default keeps the original folder name so existing settings carry over after the rename.
-        public static readonly string Root = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CSI_BASTION_DATA"))
-            ? Path.GetFullPath(Environment.GetEnvironmentVariable("CSI_BASTION_DATA"))
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BastionBrowser");
+        // Data folder (settings, profile, logs). CSI_BASTIONBROWSER_DATA overrides it for portable or side-by-side test runs.
+        // The default folder name (BastionBrowser) is unchanged since 1.0, so existing settings always carry over.
+        // (CSI_BASTION_DATA, the name used by versions 1.1 - 2.0, is still accepted.)
+        public static readonly string Root = DataOverride() ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BastionBrowser");
+        static string DataOverride()
+        {
+            foreach (var name in new[] { "CSI_BASTIONBROWSER_DATA", "CSI_BASTION_DATA" })
+            {
+                var v = Environment.GetEnvironmentVariable(name);
+                if (!string.IsNullOrEmpty(v)) return Path.GetFullPath(v);
+            }
+            return null;
+        }
         public static string Profile { get { return Path.Combine(Root, "Profile"); } }
         public static string Logs { get { return Path.Combine(Root, "Logs"); } }
         public static string SettingsFile { get { return Path.Combine(Root, "settings.json"); } }
@@ -138,6 +146,29 @@ namespace Bastion
         public DateTime NordServersFetched { get; set; }
         // Advanced ad blocking with the bundled uBlock Origin Lite extension (EasyList, EasyPrivacy, uBlock filters...).
         public bool AdvancedAdBlocking { get; set; }
+        // New-tab "Your protection" panel: false = collapsed to one status line (default), true = expanded.
+        public bool NewTabProtectionOpen { get; set; }
+        // Updates: GitHub repository "owner/name" (empty = update-source.txt next to the program), optional read-only
+        // access token for a private repository (DPAPI-encrypted), automatic daily check (null = on, for older settings).
+        public string UpdateRepo { get; set; }
+        public string UpdateTokenProtected { get; set; }
+        public bool? AutoCheckUpdates { get; set; }
+        public DateTime LastUpdateCheck { get; set; }
+        public string SkippedVersion { get; set; }
+        public bool AutoUpdateCheckOn { get { return AutoCheckUpdates != false; } }
+
+        static readonly byte[] UpdateEntropy = Encoding.UTF8.GetBytes("Bastion.Update.v1");
+        public string GetUpdateToken()
+        {
+            if (string.IsNullOrEmpty(UpdateTokenProtected)) return "";
+            try { return Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(Convert.FromBase64String(UpdateTokenProtected), UpdateEntropy, System.Security.Cryptography.DataProtectionScope.CurrentUser)); }
+            catch (Exception ex) { Log.Warn("Update token could not be decrypted (different Windows user?): " + ex.Message); return ""; }
+        }
+        public void SetUpdateToken(string token)
+        {
+            UpdateTokenProtected = string.IsNullOrEmpty(token) ? "" : Convert.ToBase64String(System.Security.Cryptography.ProtectedData.Protect(
+                Encoding.UTF8.GetBytes(token.Trim()), UpdateEntropy, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+        }
         // Last version that ran, to show "What's new" after a major or minor update.
         public string LastVersion { get; set; }
 
@@ -225,6 +256,10 @@ namespace Bastion
                 NordServersCountry = "",
                 AdvancedAdBlocking = true,
                 LastVersion = "",
+                UpdateRepo = "",
+                UpdateTokenProtected = "",
+                AutoCheckUpdates = true,
+                SkippedVersion = "",
             };
         }
 
@@ -257,6 +292,10 @@ namespace Bastion
             if (NordServersCountry == null) NordServersCountry = "";
             NordServers = (NordServers ?? new List<string>()).Where(NordVpn.IsValidProxyHost).Distinct().Take(NordVpn.MaxServers).ToList();
             if (LastVersion == null) LastVersion = "";
+            if (UpdateRepo == null || (UpdateRepo.Length > 0 && !Updater.IsValidRepo(UpdateRepo))) UpdateRepo = "";
+            UpdateRepo = UpdateRepo.Trim();
+            if (UpdateTokenProtected == null) UpdateTokenProtected = "";
+            if (SkippedVersion == null) SkippedVersion = "";
             if (TunnelEnabled && !IsNord && TunnelHost == null) { Log.Warn("Tunnel server address is invalid; tunnel disabled."); TunnelEnabled = false; }
             if (Proxy == null) Proxy = "";
             Proxy = Proxy.Trim();
@@ -273,6 +312,15 @@ namespace Bastion
             catch (Exception ex) { Log.Error("Could not save settings: " + ex.Message); }
         }
 
+        // DevTools port for automated tests (1024-65535), or 0. Never set in normal use; diagnostics warn while it's on.
+        public static int DebugPort
+        {
+            get
+            {
+                int p;
+                return int.TryParse(Environment.GetEnvironmentVariable("CSI_BASTIONBROWSER_DEBUG_PORT"), out p) && p >= 1024 && p <= 65535 ? p : 0;
+            }
+        }
         public static readonly Dictionary<string, string> SearchEngines = new Dictionary<string, string>
         {
             { "DuckDuckGo", "https://duckduckgo.com/?q=" },
@@ -299,7 +347,7 @@ namespace Bastion
 
         // Engine-level hardening switches passed to the Chromium engine.
         // Note: WebView2 ignores Chromium's DoH field-trial switches (verified by smoke test), so encrypted DNS is
-        // provided by CSI Bastion's own private DNS relay (Net.cs) on relayPort.
+        // provided by CSI BastionBrowser's own private DNS relay (Net.cs) on relayPort.
         public string BuildBrowserArguments(bool safeMode, int relayPort)
         {
             var args = new List<string>();
@@ -331,6 +379,9 @@ namespace Bastion
                 }
             }
             if (safeMode || DisableGpu) args.Add("--disable-gpu");
+            // Automated testing only: CSI_BASTIONBROWSER_DEBUG_PORT opens the DevTools port on 127.0.0.1 so a test can drive the pages.
+            int dbg = DebugPort;
+            if (dbg > 0) args.Add("--remote-debugging-port=" + dbg);
             return string.Join(" ", args);
         }
     }
@@ -355,7 +406,7 @@ namespace Bastion
                 try
                 {
                     Directory.CreateDirectory(Paths.Logs);
-                    File.AppendAllText(Path.Combine(Paths.Logs, "bastion-" + DateTime.Now.ToString("yyyyMMdd") + ".log"),
+                    File.AppendAllText(Path.Combine(Paths.Logs, "csi-bastionbrowser-" + DateTime.Now.ToString("yyyyMMdd") + ".log"),
                                        line + Environment.NewLine, Encoding.UTF8);
                 }
                 catch { /* logging must never crash the browser */ }
@@ -399,7 +450,7 @@ namespace Bastion
             "coinhive.com","coin-hive.com","cryptoloot.pro","2giga.link","webminepool.com"
         };
 
-        public const string Sentinel = "blocktest.bastion-selftest.invalid"; // used by the self-test to prove the blocker works
+        public const string Sentinel = "blocktest.bastionbrowser-selftest.invalid"; // used by the self-test to prove the blocker works
         public static int Count { get { return domains.Count; } }
 
         public static void Load()
@@ -461,14 +512,14 @@ namespace Bastion
             ServicePointManager.SecurityProtocol = (SecurityProtocolType)12288 | SecurityProtocolType.Tls12; // TLS 1.3 | 1.2
             using (var wc = new WebClient())
             {
-                wc.Headers.Add("User-Agent", "CSI-Bastion");
+                wc.Headers.Add("User-Agent", "CSI-BastionBrowser");
                 string text = wc.DownloadString(hostsUrl);
                 int n = text.Split('\n').Count(l => ParseLine(l) != null);
                 if (n < 1000) throw new InvalidDataException("Downloaded list looks wrong (" + n + " entries); kept the old list.");
                 string note = "";
                 try
                 {
-                    wc.Headers["User-Agent"] = "CSI-Bastion";
+                    wc.Headers["User-Agent"] = "CSI-BastionBrowser";
                     var extra = EasyListDomains(wc.DownloadString(easyPrivacyUrl));
                     if (extra.Count > 100) { text += "\n# EasyPrivacy (whole-domain rules)\n" + string.Join("\n", extra) + "\n"; note = " (StevenBlack hosts + " + extra.Count.ToString("N0") + " EasyPrivacy domains)"; }
                 }

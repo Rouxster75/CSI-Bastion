@@ -1,24 +1,24 @@
-# Installs CSI Bastion for the current user (no admin rights needed) and creates shortcuts.
+# Installs CSI BastionBrowser for the current user (no admin rights needed) and creates shortcuts.
 #   powershell -ExecutionPolicy Bypass -File install.ps1            install / update
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall  remove app and shortcuts (keeps your settings)
 param([switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
-$name    = 'CSI Bastion'
-$exe     = 'CSI-Bastion.exe'
-$target  = Join-Path $env:LOCALAPPDATA 'Programs\CSI-Bastion'
+$name    = 'CSI BastionBrowser'
+$exe     = 'CSI-BastionBrowser.exe'
+$target  = Join-Path $env:LOCALAPPDATA 'Programs\CSI-BastionBrowser'
 $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) "$name.lnk"
 $start   = Join-Path ([Environment]::GetFolderPath('Programs')) "$name.lnk"
-# Earlier releases were called "Bastion Secure Browser"; they are cleaned up on install and uninstall.
-$oldTarget = Join-Path $env:LOCALAPPDATA 'Programs\BastionSecureBrowser'
-$oldLinks  = @((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Bastion Secure Browser.lnk'),
-               (Join-Path ([Environment]::GetFolderPath('Programs')) 'Bastion Secure Browser.lnk'))
+# Earlier releases: "Bastion Secure Browser" (1.0) and "CSI Bastion" (1.1 - 2.0). They are cleaned up on install and uninstall.
+$desk = [Environment]::GetFolderPath('Desktop'); $menu = [Environment]::GetFolderPath('Programs')
+$oldTargets = @((Join-Path $env:LOCALAPPDATA 'Programs\BastionSecureBrowser'), (Join-Path $env:LOCALAPPDATA 'Programs\CSI-Bastion'))
+$oldLinks   = @('Bastion Secure Browser', 'CSI Bastion') | ForEach-Object { (Join-Path $desk "$_.lnk"), (Join-Path $menu "$_.lnk") }
 
-Get-Process 'CSI-Bastion', 'Bastion' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$target*" -or $_.Path -like "$oldTarget*" } | ForEach-Object {
-    Write-Host "Closing running $name..."; $_.CloseMainWindow() | Out-Null; if (-not $_.WaitForExit(8000)) { $_.Kill() }
+Get-Process 'CSI-BastionBrowser', 'CSI-Bastion', 'Bastion' -ErrorAction SilentlyContinue |
+    Where-Object { $p = $_.Path; $p -and (($p -like "$target\*") -or ($oldTargets | Where-Object { $p -like "$_\*" })) } | ForEach-Object {
+    Write-Host "Closing running $($_.ProcessName)..."; $_.CloseMainWindow() | Out-Null; if (-not $_.WaitForExit(8000)) { $_.Kill() }
 }
 Remove-Item $oldLinks -ErrorAction SilentlyContinue
-if (Test-Path $oldTarget) { Remove-Item $oldTarget -Recurse -Force; Write-Host "Removed the previous version (Bastion Secure Browser)." }
-
+foreach ($o in $oldTargets) { if (Test-Path $o) { Remove-Item $o -Recurse -Force; Write-Host "Removed the previous version ($o)." } }
 if ($Uninstall) {
     Remove-Item $desktop, $start -ErrorAction SilentlyContinue
     if (Test-Path $target) { Remove-Item $target -Recurse -Force }
@@ -41,7 +41,7 @@ if (Test-Path $ext) {
     if (Test-Path (Join-Path $target 'extensions')) { Remove-Item (Join-Path $target 'extensions') -Recurse -Force }
     Copy-Item $ext $target -Recurse -Force
 } else { Write-Warning "extensions folder not found - advanced ad blocking will be unavailable." }
-foreach ($doc in 'README.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md') {
+foreach ($doc in 'README.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md', 'update-source.txt') {
     foreach ($dir in $src, $PSScriptRoot) { if (Test-Path (Join-Path $dir $doc)) { Copy-Item (Join-Path $dir $doc) $target -Force; break } }
 }
 
@@ -51,7 +51,7 @@ foreach ($lnk in $desktop, $start) {
     $s.TargetPath = Join-Path $target $exe
     $s.WorkingDirectory = $target
     $s.IconLocation = (Join-Path $target $exe) + ',0'
-    $s.Description = 'CSI Bastion - secure, self-healing web browser'
+    $s.Description = 'CSI BastionBrowser - secure, self-healing web browser'
     $s.Save()
 }
 

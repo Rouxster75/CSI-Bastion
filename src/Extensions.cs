@@ -1,6 +1,6 @@
-// CSI Bastion - advanced ad blocking with the bundled uBlock Origin Lite extension (MV3, GPL-3.0).
+// CSI BastionBrowser - advanced ad blocking with the bundled uBlock Origin Lite extension (MV3, GPL-3.0).
 // uBO Lite blocks with Chromium's declarativeNetRequest engine using EasyList, EasyPrivacy, uBlock filters, Peter Lowe's
-// list and malware lists. It works alongside CSI Bastion's own domain blocklist and the engine's tracking prevention.
+// list and malware lists. It works alongside CSI BastionBrowser's own domain blocklist and the engine's tracking prevention.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 
-namespace Bastion
+namespace BastionBrowser
 {
     public static class AdBlock
     {
@@ -54,7 +54,7 @@ namespace Bastion
                     Status = "off in settings";
                     return;
                 }
-                if (!Available) { Status = "not installed (extensions\\ubol is missing next to CSI-Bastion.exe)"; Log.Warn("Advanced ad blocking: " + Status); return; }
+                if (!Available) { Status = "not installed (extensions\\ubol is missing next to CSI-BastionBrowser.exe)"; Log.Warn("Advanced ad blocking: " + Status); return; }
                 // Adding from the bundled folder every start also picks up a newer bundled version after an update.
                 CoreWebView2BrowserExtension ext;
                 try { ext = await profile.AddBrowserExtensionAsync(Folder); }

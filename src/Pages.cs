@@ -1,11 +1,11 @@
-// CSI Bastion - built-in pages (bastion://...). Plain-English, friendly, no external resources.
+// CSI BastionBrowser - built-in pages (bastion://...). Plain-English, friendly, no external resources.
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Text;
 
-namespace Bastion
+namespace BastionBrowser
 {
     public static class Pages
     {
@@ -44,7 +44,7 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
         public static string WhatsNew(string version, string changelog)
         {
             var sb = new StringBuilder();
-            sb.Append("<h1>What's new in CSI Bastion</h1><p class='mute'>You're running version " + H(version) +
+            sb.Append("<h1>What's new in CSI BastionBrowser</h1><p class='mute'>You're running version " + H(version) +
                       ". Versions are MAJOR.MINOR.PATCH: a major update brings big new features, a minor update adds improvements, a patch fixes problems.</p>");
             bool inCard = false, inList = false; int shown = 0;
             foreach (var raw in (changelog ?? "").Replace("\r", "").Split('\n'))
@@ -68,14 +68,56 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
             return Page("What's new", sb.ToString());
         }
 
+        // ------------------------------------------------------------------ Collapsible "Your protection" panel
+        // Native <details>/<summary>: keyboard (Tab, Enter, Space) and screen readers work without extra code, and the
+        // collapsed line still shows the overall status. Real problems open it automatically, so they're never hidden.
+        // The open/closed choice is remembered, but only when the user toggles it (not when it opens itself).
+        static string ProtectionPanel(string rowsHtml, bool userWantsOpen)
+        {
+            int bad = Count(rowsHtml, "pill bad"), warn = Count(rowsHtml, "pill warn");
+            string level = bad > 0 ? "bad" : warn > 0 ? "warn" : "ok";
+            string state = bad > 0 ? "Needs attention: " + bad + " problem" + (bad > 1 ? "s" : "")
+                         : warn > 0 ? "Protected \u00B7 " + warn + " note" + (warn > 1 ? "s" : "")
+                         : "Protected \u00B7 all on";
+            bool open = userWantsOpen || bad > 0;
+            return "<style>" +
+                   "details.prot{padding:0}details.prot>summary{list-style:none;display:flex;align-items:center;gap:12px;padding:14px 22px;cursor:pointer;border-radius:14px;user-select:none}" +
+                   "details.prot>summary::-webkit-details-marker{display:none}details.prot>summary:hover{background:rgba(127,127,127,.07)}" +
+                   "details.prot>summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}" +
+                   "details.prot .dot{width:12px;height:12px;border-radius:50%;flex:none}.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}" +
+                   "details.prot .ttl{font-weight:600}details.prot .hint{margin-left:auto;color:var(--mute);font-size:13px}" +
+                   "details.prot .chev{transition:transform .15s;color:var(--mute)}details.prot[open] .chev{transform:rotate(180deg)}" +
+                   "details.prot>.body{padding:0 22px 16px}@media (prefers-reduced-motion:reduce){details.prot .chev{transition:none}}" +
+                   "</style>" +
+                   "<details class='card prot' id='prot'" + (open ? " open" : "") + ">" +
+                   "<summary title='Show or hide protection details'><span class='dot " + level + "' aria-hidden='true'></span>" +
+                   "<span class='ttl'>Your protection</span><span class='" + level + "'>" + H(state) + "</span>" +
+                   "<span class='hint' aria-hidden='true'><span class='more'>Details</span></span><span class='chev' aria-hidden='true'>&#9662;</span></summary>" +
+                   "<div class='body'>" + rowsHtml + "</div></details>" +
+                   "<script>(function(){var d=document.getElementById('prot'),s=d.querySelector('summary'),u=false,m=d.querySelector('.more');" +
+                   "function t(){m.textContent=d.open?'Hide':'Details';}t();" +
+                   "s.addEventListener('click',function(){u=true;});" +
+                   "d.addEventListener('toggle',function(){t();if(u){u=false;send('pref:protection:'+(d.open?'open':'closed'));}});})();</script>";
+        }
+
+        // The shield from the program icon: filled shield with a white check mark.
+        public static string ShieldSvg(string color, int size)
+        {
+            return "<svg width='" + size + "' height='" + size + "' viewBox='0 0 64 64' role='img' aria-label='Shield'>" +
+                   "<path d='M32 4 L56 13 V30 C56 45 45.5 55.5 32 60 C18.5 55.5 8 45 8 30 V13 Z' fill='" + color + "'/>" +
+                   "<path d='M32 4 L56 13 V30 C56 45 45.5 55.5 32 60 Z' fill='#000' opacity='.12'/>" +
+                   "<path d='M21 32 L29 40 L44 24' fill='none' stroke='#fff' stroke-width='5.5' stroke-linecap='round' stroke-linejoin='round'/></svg>";
+        }
+        static int Count(string s, string what) { int n = 0, i = 0; while ((i = s.IndexOf(what, i, StringComparison.Ordinal)) >= 0) { n++; i += what.Length; } return n; }
+
         // ------------------------------------------------------------------ New tab
         public static string NewTab(bool isPrivate, bool firstRun)
         {
             var s = Settings.Current;
             var sb = new StringBuilder();
             sb.Append("<div style='text-align:center;margin-top:9vh'>");
-            sb.Append("<div style='font-size:46px'>" + (isPrivate ? "&#128374;" : "&#128737;") + "</div>");
-            sb.Append("<h1>" + (isPrivate ? "Private tab" : "CSI Bastion") + "</h1>");
+            sb.Append("<div aria-hidden='true'>" + ShieldSvg(isPrivate ? "#7b5cd6" : "#2557d6", 64) + "</div>");
+            sb.Append("<h1>" + (isPrivate ? "Private tab" : "CSI BastionBrowser") + "</h1>");
             sb.Append("<p class='mute'>" + (isPrivate
                 ? "Nothing from this tab is saved: no history, cookies or form data once you close it."
                 : "Search privately with " + H(s.SearchEngine) + " or type an address.") + "</p>");
@@ -84,7 +126,7 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
             sb.Append("<button>Go</button></form></div>");
             if (firstRun)
             {
-                sb.Append("<div class='card'><h2>Welcome! You're protected automatically</h2><p>No setup needed. CSI Bastion is already:</p><ul>" +
+                sb.Append("<div class='card'><h2>Welcome! You're protected automatically</h2><p>No setup needed. CSI BastionBrowser is already:</p><ul>" +
                           "<li>Encrypting every connection (HTTPS-Only), using quantum-resistant key exchange where the website supports it</li>" +
                           "<li>Hiding which sites you visit from your network, by encrypting DNS lookups</li>" +
                           "<li>Blocking trackers, ads that follow you, and crypto-miners</li>" +
@@ -92,7 +134,8 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
                           "<li>Fixing itself if a page or the engine crashes</li></ul>" +
                           "<p class='mute'>Click the shield next to the address bar any time to see how a site is protected.</p></div>");
             }
-            sb.Append("<div class='card'><h2>Your protection</h2><table>");
+            var outer = sb; sb = new StringBuilder();   // rows are built first, then wrapped in a collapsible panel
+            sb.Append("<table>");
             sb.Append(Row("Encrypted connections", s.HttpsOnly ? Pill("ok", "HTTPS-Only on") : Pill("warn", "Off")));
             string dns;
             if (s.GuardReason() != null) dns = Pill("warn", "Managed by your organisation") + " <span class='mute'>work-device guard on - uses its DNS</span>";
@@ -119,7 +162,9 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
             else route = s.Proxy.Length > 0 ? Pill("ok", "Through " + H(s.Proxy)) : "<span class='mute'>Direct (normal)</span>";
             sb.Append(Row("Routing", route));
             sb.Append("</table><p><button class='ghost' onclick=\"send('open:diagnostics')\">Run a security check-up</button>" +
-                      "<button class='ghost' onclick=\"send('open:settings')\">Settings</button></p></div>");
+                      "<button class='ghost' onclick=\"send('open:settings')\">Settings</button></p>");
+            outer.Append(ProtectionPanel(sb.ToString(), s.NewTabProtectionOpen));
+            sb = outer;
             if (Store.Bookmarks.Count > 0)
             {
                 sb.Append("<div class='card'><h2>Bookmarks</h2>");
@@ -135,7 +180,7 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
         {
             return Page("Not secure", "<div class='card' style='margin-top:10vh'><div style='font-size:40px'>&#9888;&#65039;</div>" +
                 "<h1>" + H(host) + " doesn't support secure connections</h1>" +
-                "<p>CSI Bastion tried to open this site securely, but it only works over an unencrypted connection. " +
+                "<p>CSI BastionBrowser tried to open this site securely, but it only works over an unencrypted connection. " +
                 "Anyone on your network could see or change what you send and receive.</p>" +
                 "<p><b>Don't enter passwords, payment details or personal information on this site.</b></p>" +
                 "<p><button onclick=\"send('back')\">Go back (recommended)</button>" +
@@ -151,8 +196,8 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
                 : reason.Contains("Revoked") ? "Its certificate has been revoked by the issuer."
                 : "Its security certificate couldn't be verified.";
             return Page("Connection blocked", "<div class='card' style='margin-top:10vh'><div style='font-size:40px'>&#128721;</div>" +
-                "<h1>CSI Bastion blocked " + H(host) + "</h1><p>" + H(why) + "</p>" +
-                "<p>Someone could be pretending to be this site to steal your information, so CSI Bastion won't connect. " +
+                "<h1>CSI BastionBrowser blocked " + H(host) + "</h1><p>" + H(why) + "</p>" +
+                "<p>Someone could be pretending to be this site to steal your information, so CSI BastionBrowser won't connect. " +
                 "This protection can't be switched off.</p><p class='mute'>Technical detail: " + H(reason) + "</p>" +
                 "<p><button onclick=\"send('back')\">Go back</button></p></div>");
         }
@@ -190,10 +235,10 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
         public class Check { public string Name, Status, Detail; }
 
         public static string Diagnostics(Dictionary<string, string> engine, List<string[]> processes, SecurityInfo current,
-                                         List<Check> selfTest, bool selfTestRunning, List<string> healing)
+                                         List<Check> selfTest, bool selfTestRunning, List<string> healing, TunnelReport tunnel = null)
         {
             var sb = new StringBuilder();
-            sb.Append("<h1>Security check-up &amp; diagnostics</h1><p class='mute'>Everything CSI Bastion knows about its own health. " +
+            sb.Append("<h1>Security check-up &amp; diagnostics</h1><p class='mute'>Everything CSI BastionBrowser knows about its own health. " +
                       "Problems it finds are fixed automatically where possible and listed under Self-healing.</p>");
             sb.Append("<p><button onclick=\"send('diag:selftest')\"" + (selfTestRunning ? " disabled" : "") + ">" +
                       (selfTestRunning ? "Checking... (about 30 seconds)" : "Run full security check") + "</button>" +
@@ -227,6 +272,16 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
                 sb.Append(Row("Certificate Transparency", H(current.CtCompliance)));
                 sb.Append(Row("Encrypted Client Hello", current.Ech ? Pill("ok", "yes") : "<span class='mute'>not offered by site</span>"));
                 sb.Append("</table></div>");
+            }
+
+            if (tunnel != null && tunnel.Steps.Count > 0)
+            {
+                sb.Append("<div class='card'><h2>Encrypted tunnel " + Pill(tunnel.Level, H(tunnel.Verdict)) + "</h2>");
+                if (tunnel.Action.Length > 0) sb.Append("<p><b>What to do:</b> " + H(tunnel.Action) + "</p>");
+                sb.Append("<table>");
+                foreach (var st in tunnel.Steps)
+                    sb.Append(Row(H(st[0]), (st[1] == "info" ? "" : Pill(st[1], st[1] == "ok" ? "OK" : st[1] == "warn" ? "Note" : "Problem") + " ") + H(st[2])));
+                sb.Append("</table><p><button class='ghost' onclick=\"send('open:settings')\">Tunnel settings</button></p></div>");
             }
 
             sb.Append("<div class='card'><h2>Engine</h2><table>");

@@ -1,4 +1,4 @@
-// CSI Bastion - main window: tabs, toolbar, security badge, menus, health monitoring and self-healing.
+﻿// CSI BastionBrowser - main window: tabs, toolbar, security badge, menus, health monitoring and self-healing.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 
-namespace Bastion
+namespace BastionBrowser
 {
     public class MainForm : Form
     {
@@ -37,7 +37,8 @@ namespace Bastion
         Button backBtn, fwdBtn, reloadBtn, homeBtn, menuBtn, newTabBtn, starBtn, shieldBtn;
         TextBox address;
         StatusStrip status;
-        ToolStripStatusLabel statusText, blockedText, healthText, tunnelText;
+        ToolStripStatusLabel statusText, blockedText, healthText, tunnelText, updateText;
+        ToolStripMenuItem updateMenu, rollbackMenu;
         ContextMenuStrip mainMenu;
         Timer healthTimer;
         static readonly string IconFont = FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
@@ -48,7 +49,7 @@ namespace Bastion
         {
             this.startUrl = startUrl;
             this.restore = restore; this.safeMode = safeMode; this.selfTestOut = selfTestOut;
-            Text = "CSI Bastion";
+            Text = "CSI BastionBrowser";
             Width = 1380; Height = 900;
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Segoe UI", 9.5f);
@@ -56,11 +57,15 @@ namespace Bastion
             KeyPreview = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             if (selfTestOut != null) { ShowInTaskbar = false; WindowState = FormWindowState.Minimized; }
+            else if (Settings.DebugPort > 0) { StartPosition = FormStartPosition.Manual; Location = new Point(-6000, -6000); }   // automated test: real size, off-screen
             BuildUi();
             WireRelayEvents();
             Shown += async delegate { await StartAsync(); };
             Move += delegate { foreach (var t in tabs) if (t.Controller != null) t.Controller.NotifyParentWindowPositionChanged(); };
         }
+
+        // Automated tests run the window off-screen and must not take the keyboard focus from the person using the PC.
+        protected override bool ShowWithoutActivation { get { return Settings.DebugPort > 0 || base.ShowWithoutActivation; } }
 
         static bool FontExists(string name)
         {
@@ -89,14 +94,15 @@ namespace Bastion
 
             toolbar = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = Color.White, Padding = new Padding(6, 6, 6, 6) };
             var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 9, RowCount = 1, Margin = Padding.Empty };
-            backBtn = IconButton("\uE72B", "Back (Alt+Left)", delegate { if (current != null && current.Core != null && current.Core.CanGoBack) current.Core.GoBack(); });
-            fwdBtn = IconButton("\uE72A", "Forward (Alt+Right)", delegate { if (current != null && current.Core != null && current.Core.CanGoForward) current.Core.GoForward(); });
+            backBtn = IconButton("\uE72B", "Back (Alt+Left)", delegate { if (current != null) current.GoBack(); });
+            fwdBtn = IconButton("\uE72A", "Forward (Alt+Right)", delegate { if (current != null) current.GoForward(); });
             reloadBtn = IconButton("\uE72C", "Reload (F5)", delegate { ReloadOrStop(); });
             homeBtn = IconButton("\uE80F", "Home", delegate { GoHome(); });
             shieldBtn = new Button { FlatStyle = FlatStyle.Flat, Height = 32, Width = 150, Margin = new Padding(4, 0, 4, 0), Cursor = Cursors.Hand, TabStop = false };
             shieldBtn.FlatAppearance.BorderSize = 0;
             shieldBtn.Paint += PaintShield;
             shieldBtn.Click += delegate { ShowSiteInfo(); };
+            shieldBtn.AccessibleName = "Site security";
             address = new TextBox
             {
                 Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11.5f), BorderStyle = BorderStyle.FixedSingle,
@@ -110,6 +116,7 @@ namespace Bastion
                 if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; addressEditing = false; UpdateChrome(true); if (current != null && current.Controller != null) current.Controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); }
             };
             address.Enter += delegate { BeginInvoke((Action)address.SelectAll); };
+            address.AccessibleName = "Address and search bar";
             address.MouseUp += (s, e) => { if (address.SelectionLength == 0 && address.Tag == null) { address.SelectAll(); address.Tag = 1; } };
             address.Leave += delegate { address.Tag = null; addressEditing = false; };
             starBtn = IconButton("\uE734", "Bookmark this page (Ctrl+D)", delegate { ToggleBookmark(); });
@@ -128,6 +135,8 @@ namespace Bastion
             healthText = new ToolStripStatusLabel { Text = "\u25CF Starting...", ForeColor = Color.DarkOrange, IsLink = false, ToolTipText = "Click for the security check-up" };
             healthText.Click += async delegate { await OpenTab("bastion://diagnostics", false); };
             tunnelText = new ToolStripStatusLabel { Visible = false, IsLink = false };
+            updateText = new ToolStripStatusLabel { Visible = false, IsLink = true, ForeColor = Color.FromArgb(37, 87, 214), ToolTipText = "Click to install the update" };
+            updateText.Click += async delegate { if (Updater.Available != null) await InstallUpdateAsync(Updater.Available); };
             tunnelText.Click += delegate { ShowSettings(); };
             status.Items.AddRange(new ToolStripItem[] { statusText, tunnelText, blockedText, healthText });
 
@@ -146,6 +155,9 @@ namespace Bastion
             b.FlatAppearance.BorderSize = 0;
             b.FlatAppearance.MouseOverBackColor = Color.FromArgb(232, 236, 243);
             new ToolTip().SetToolTip(b, tip);
+            // Screen readers (and UI automation) get the plain name, not the icon-font glyph.
+            b.AccessibleName = tip.Split('(')[0].Trim();
+            b.AccessibleRole = AccessibleRole.PushButton;
             b.Click += click;
             return b;
         }
@@ -197,10 +209,23 @@ namespace Bastion
             add("Developer tools", "F12", () => { if (current != null && current.Core != null) current.Core.OpenDevToolsWindow(); });
             mainMenu.Items.Add(new ToolStripSeparator());
             add("What's new", "", async () => await OpenTab("bastion://whatsnew", false));
-            add("About CSI Bastion", "", () => MessageBox.Show(this,
-                "CSI Bastion version " + Version + "  (major.minor.patch)\n\nEngine: Chromium (Microsoft Edge WebView2) " + (Env != null ? Env.BrowserVersionString : "") +
+            updateMenu = new ToolStripMenuItem("Check for updates...");
+            updateMenu.Click += async delegate { await CheckForUpdatesInteractive(); };
+            mainMenu.Items.Add(updateMenu);
+            add("Install update from file...", "", () => InstallFromFile());
+            rollbackMenu = new ToolStripMenuItem("Roll back to the previous version...");
+            rollbackMenu.Click += delegate { RollBack(); };
+            mainMenu.Items.Add(rollbackMenu);
+            mainMenu.Opening += delegate
+            {
+                string bv = Updater.BackupVersion();
+                rollbackMenu.Enabled = bv != null; rollbackMenu.Text = bv != null ? "Roll back to version " + bv + "..." : "Roll back (no previous version kept)";
+                updateMenu.Text = Updater.Available != null ? "Install update " + Updater.Available.VersionText + "..." : "Check for updates...";
+            };
+            add("About CSI BastionBrowser", "", () => MessageBox.Show(this,
+                "CSI BastionBrowser version " + Version + "  (major.minor.patch)\n\nEngine: Chromium (Microsoft Edge WebView2) " + (Env != null ? Env.BrowserVersionString : "") +
                 "\n\nHardened defaults: HTTPS-Only, encrypted DNS, post-quantum TLS, tracker blocking, strict certificate checks, site isolation, self-healing.",
-                "About CSI Bastion", MessageBoxButtons.OK, MessageBoxIcon.Information));
+                "About CSI BastionBrowser", MessageBoxButtons.OK, MessageBoxIcon.Information));
             add("Exit", "", () => Close());
         }
 
@@ -248,18 +273,14 @@ namespace Bastion
         {
             var s = Settings.Current;
             if (!s.TunnelActive) { Settings.TunnelOverride = null; ShowTunnelStatus(null); return; }
-            if (s.IsNord && s.TunnelHost == null)
-            {
-                string err = await Task.Run(() => NordVpn.EnsureServers(s, true));
-                if (err != null) Heal("NordVPN tunnel: " + err + ". " + (s.TunnelKillSwitch ? "Browsing is paused by the kill switch until a server is available." : "Browsing directly for now."));
-            }
+            if (s.IsNord && s.TunnelHost == null) await RefreshNordAsync(true, false);   // respects the back-off: no request while waiting
             var st = await ProbeTunnelAsync();
             // NordVPN failover: if this server is unreachable, try the next recommended one (then refresh the list once).
             if (s.IsNord && st.State == "unreachable" && s.NordServers.Count > 0)
             {
                 string failed = s.TunnelHost;
                 for (int i = 1; i < s.NordServers.Count && st.State == "unreachable"; i++) { Settings.NordIndex++; st = await ProbeTunnelAsync(); }
-                if (st.State == "unreachable" && await Task.Run(() => NordVpn.EnsureServers(s, true)) == null) st = await ProbeTunnelAsync();
+                if (st.State == "unreachable" && await RefreshNordAsync(true, false)) st = await ProbeTunnelAsync();
                 if (st.Ok && s.TunnelHost != failed) Heal("NordVPN server " + failed + " stopped answering - switched to " + s.TunnelHost + ".");
             }
             tunnelFailures = st.Ok ? 0 : tunnelFailures + 1;
@@ -268,6 +289,52 @@ namespace Bastion
             if (Env != null && s.TunnelHost != routedHost && Settings.TunnelOverride == null) changed = true; // engine must use the new server
             ShowTunnelStatus(st);
             if (changed && restartIfChanged && Env != null) await RestartEngineAsync("tunnel route changed");
+            OfferTunnelOffIfRefused();
+        }
+
+        // ---- NordVPN server list: one place that refreshes it, explains failures once, and offers a way out.
+        string lastNordKind;
+        bool tunnelOffOffered;
+
+        // Returns true when NordVPN servers are available.
+        async Task<bool> RefreshNordAsync(bool force, bool manual)
+        {
+            var s = Settings.Current;
+            if (!s.IsNord) return true;
+            var f = await Task.Run(() => NordVpn.EnsureServers(s, force, manual));
+            if (f == null) { if (lastNordKind != null) Heal("NordVPN's server list is available again."); lastNordKind = null; return s.TunnelHost != null; }
+            if (f.Kind != lastNordKind)   // tell the user once per kind of problem, not every minute
+            {
+                lastNordKind = f.Kind;
+                Heal("NordVPN tunnel: " + f.Title + ". " + f.Advice + " " + (s.TunnelKillSwitch ? "Browsing is paused by the kill switch, so nothing leaks outside the tunnel." : "Browsing directly for now (kill switch is off).") +
+                     " Next automatic try in " + NordVpn.Minutes(NordVpn.NextAttempt - DateTime.Now) + ".");
+            }
+            return false;
+        }
+
+        // When the network itself refuses NordVPN, waiting won't help: say so plainly and offer to switch the tunnel off.
+        void OfferTunnelOffIfRefused()
+        {
+            var s = Settings.Current;
+            var f = NordVpn.LastFailure;
+            if (selfTestOut != null || tunnelOffOffered || !s.TunnelActive || !s.IsNord || s.TunnelHost != null || f == null || !f.NetworkRefuses) return;
+            if (Settings.TunnelOverride != "block") return;   // only when browsing is actually paused
+            tunnelOffOffered = true;
+            BeginInvoke((Action)(async () =>
+            {
+                string work = ManagedDevice.Reason != null
+                    ? "\n\nThis is a work device (" + ManagedDevice.Reason + "). Personal VPNs are usually not allowed on work networks. Turning on the Work-device guard in Settings keeps the tunnel off on this PC."
+                    : "";
+                var answer = MessageBox.Show(this, f.Title + ".\n\n" + f.Advice + work +
+                    "\n\nBrowsing is paused by the kill switch, so nothing has left outside the tunnel.\n\nTurn off the encrypted tunnel now so you can browse? You can turn it back on in Settings at any time.",
+                    "CSI BastionBrowser - NordVPN unavailable on this network", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1);
+                if (answer != DialogResult.Yes) { statusText.Text = "Browsing stays paused until NordVPN is reachable. Settings > Encrypted tunnel turns it off."; return; }
+                s.TunnelEnabled = false; s.Save();
+                Settings.TunnelOverride = null; tunnelFailures = 0;
+                Heal("Encrypted tunnel turned off at your request because this network blocks NordVPN. Browsing normally again.");
+                ShowTunnelStatus(null); StartTunnelMonitor();
+                await RestartEngineAsync("tunnel turned off");
+            }));
         }
 
         void StartTunnelMonitor()
@@ -284,12 +351,7 @@ namespace Bastion
         async Task StartAsync()
         {
             // Check the tunnel BEFORE the engine starts, so the password is never sent over an intercepted connection.
-            if (Settings.Current.TunnelActive && Settings.Current.IsNord)
-            {
-                var s0 = Settings.Current;
-                string err = await Task.Run(() => NordVpn.EnsureServers(s0, false));
-                if (err != null) Heal("NordVPN tunnel: " + err + ".");
-            }
+            if (Settings.Current.TunnelActive && Settings.Current.IsNord) await RefreshNordAsync(false, false);
             if (Settings.Current.TunnelActive) await CheckTunnelAsync(false);
             else ShowTunnelStatus(null);
             StartTunnelMonitor();
@@ -301,7 +363,7 @@ namespace Bastion
             bool wantRestore = (restore || Settings.Current.RestoreSession) && session != null && session.Tabs != null && session.Tabs.Count > 0;
             if (wantRestore)
             {
-                if (restore) Heal("CSI Bastion closed unexpectedly last time - your tabs were restored.");
+                if (restore) Heal("CSI BastionBrowser closed unexpectedly last time - your tabs were restored.");
                 foreach (var u in session.Tabs) await OpenTab(u, false, false);
                 if (tabs.Count > 0) SelectTab(tabs[Math.Max(0, Math.Min(session.Selected, tabs.Count - 1))]);
             }
@@ -314,7 +376,10 @@ namespace Bastion
             if (tabs.Count == 0) await OpenTab(Settings.Current.HomePage, false);
             if (!Settings.Current.FirstRunDone) { Settings.Current.FirstRunDone = true; Settings.Current.Save(); }
             await AnnounceUpdate();
+            string installed = Updater.TakeLastResult();
+            if (installed != null) { if (installed.StartsWith("The last update didn't")) Heal(installed); else statusText.Text = installed; Log.Info(installed); }
             UpdateBlocklistInBackground();
+            CheckForUpdatesInBackground();
 
             RefreshAutocomplete();
             healthTimer = new Timer { Interval = 5000 };
@@ -340,7 +405,120 @@ namespace Bastion
                 Log.Info("Updated to " + Version + " (" + kind + " update).");
                 await OpenTab("bastion://whatsnew", false);
             }
-            else if (kind == "patch") statusText.Text = "CSI Bastion was updated to " + Version + " (fixes and improvements).";
+            else if (kind == "patch") statusText.Text = "CSI BastionBrowser was updated to " + Version + " (fixes and improvements).";
+        }
+
+        // ================================================================== Updates
+        // Daily, quiet check. A newer version shows a link in the status bar; nothing installs without your OK.
+        async void CheckForUpdatesInBackground()
+        {
+            var s = Settings.Current;
+            if (selfTestOut != null || !s.AutoUpdateCheckOn || Updater.Source(s) == null) return;
+            if ((DateTime.Now - s.LastUpdateCheck).TotalHours < 24) return;
+            try
+            {
+                var info = await Task.Run(() => Updater.Check(s));
+                s.LastUpdateCheck = DateTime.Now; s.Save();
+                if (info != null && info.VersionText != s.SkippedVersion) ShowUpdateAvailable(info);
+            }
+            catch (Exception ex) { Log.Warn("Automatic update check: " + ex.Message); }   // quiet: retried tomorrow, shown in diagnostics
+        }
+
+        void ShowUpdateAvailable(UpdateInfo info)
+        {
+            updateText.Text = "\u2B06 Update " + info.VersionText + " available (" + info.Kind + ")";
+            updateText.Visible = true;
+            statusText.Text = "CSI BastionBrowser " + info.VersionText + " is available. Click the update link at the bottom right to install it.";
+        }
+
+        async Task CheckForUpdatesInteractive()
+        {
+            var s = Settings.Current;
+            statusText.Text = "Checking for updates...";
+            UpdateInfo info;
+            try { info = await Task.Run(() => Updater.Check(s)); s.LastUpdateCheck = DateTime.Now; s.Save(); }
+            catch (Exception ex)
+            {
+                statusText.Text = "Update check failed.";
+                MessageBox.Show(this, ex.Message, "CSI BastionBrowser - updates", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (info == null) { statusText.Text = "You have the latest version."; MessageBox.Show(this, "You have the latest version of CSI BastionBrowser (" + Version + ").", "CSI BastionBrowser - updates", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            ShowUpdateAvailable(info);
+            await InstallUpdateAsync(info);
+        }
+
+        bool updating;
+        async Task InstallUpdateAsync(UpdateInfo info)
+        {
+            if (updating) return;
+            string notes = (info.Notes ?? "").Replace("\r", "").Trim();
+            if (notes.Length > 700) notes = notes.Substring(0, 700) + "...";
+            var answer = MessageBox.Show(this,
+                "CSI BastionBrowser " + info.VersionText + " is available. You have " + Version + ".\nThis is a " + info.Kind + " update.\n\n" + notes +
+                "\n\nInstall it now? CSI BastionBrowser will restart and reopen your tabs. The download is checked against GitHub's SHA-256 checksum, and your current version is kept so you can roll back.\n\nYes = install now    No = remind me later    Cancel = skip this version",
+                "CSI BastionBrowser - update available", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
+            if (answer == DialogResult.Cancel) { Settings.Current.SkippedVersion = info.VersionText; Settings.Current.Save(); updateText.Visible = false; statusText.Text = "Version " + info.VersionText + " skipped. Menu > Check for updates installs it at any time."; return; }
+            if (answer != DialogResult.Yes) return;
+            updating = true;
+            try
+            {
+                var s = Settings.Current;
+                string staged = await Task.Run(() => Updater.DownloadAndStage(s, info, msg => { try { BeginInvoke((Action)(() => statusText.Text = msg)); } catch { } }));
+                StartInstallerAndClose(staged, false);
+            }
+            catch (Exception ex)
+            {
+                statusText.Text = "Update not installed.";
+                Log.Warn("Update failed: " + ex.Message);
+                MessageBox.Show(this, ex.Message, "CSI BastionBrowser - update not installed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally { updating = false; }
+        }
+
+        // For a release zip downloaded by hand (or when GitHub can't be reached from here).
+        void InstallFromFile()
+        {
+            using (var dlg = new OpenFileDialog { Title = "Choose a CSI BastionBrowser release zip", Filter = "CSI BastionBrowser release (*.zip)|*.zip" })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    string hash = Updater.Sha256(dlg.FileName);
+                    string staged = Updater.Stage(dlg.FileName, null);
+                    var v = Updater.StagedVersion(staged);
+                    var answer = MessageBox.Show(this, "This package contains CSI BastionBrowser " + v.Major + "." + v.Minor + "." + v.Build + " (you have " + Version + ").\n\nSHA-256 of the file:\n" + hash +
+                        "\n\nCompare it with the checksum shown for the download on the GitHub release page. Install only if they match.\n\nInstall now? CSI BastionBrowser will restart and reopen your tabs.",
+                        "CSI BastionBrowser - install update from file", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                    if (answer == DialogResult.Yes) StartInstallerAndClose(staged, false);
+                }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "CSI BastionBrowser - update not installed", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            }
+        }
+
+        void RollBack()
+        {
+            string bv = Updater.BackupVersion();
+            if (bv == null) return;
+            if (MessageBox.Show(this, "Go back to CSI BastionBrowser " + bv + "? (You have " + Version + ".) CSI BastionBrowser will restart and reopen your tabs.",
+                    "CSI BastionBrowser - roll back", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            StartInstallerAndClose(Updater.BackupDir, true);
+        }
+
+        // The installer runs from the new (or backup) copy and replaces this one once we've closed cleanly.
+        void StartInstallerAndClose(string source, bool rollback)
+        {
+            SaveSession();
+            try
+            {
+                string exe = Path.Combine(source, "CSI-BastionBrowser.exe");
+                string args = "--apply-update \"" + source + "\" \"" + Updater.AppDir + "\" --relaunch" + (rollback ? " --rollback" : "");
+                Log.Info("Starting the update installer: " + args);
+                Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, WorkingDirectory = source });
+            }
+            catch (Exception ex) { MessageBox.Show(this, "The installer couldn't start: " + ex.Message, "CSI BastionBrowser", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+            statusText.Text = "Installing - CSI BastionBrowser will restart in a moment...";
+            Close();   // exits with code 0, so the watchdog ends too and the files can be replaced
         }
 
         // The tracker list refreshes itself once a week, quietly, without blocking browsing.
@@ -379,7 +557,7 @@ namespace Bastion
                 var s = Settings.Current;
                 string used = await Task.Run(() => DohResolver.UseFirstWorkingProvider(s));
                 Log.Info("Encrypted DNS provider reachable: " + used + " (" + DohResolver.Template + ")");
-                if (used != s.DohProvider) Heal("Your encrypted DNS provider (" + s.DohProvider + ") is blocked on this network, so CSI Bastion is using " + used + " for this session.");
+                if (used != s.DohProvider) Heal("Your encrypted DNS provider (" + s.DohProvider + ") is blocked on this network, so CSI BastionBrowser is using " + used + " for this session.");
             }
             catch (Exception ex)
             {
@@ -390,7 +568,7 @@ namespace Bastion
                     DohResolver.Mode = "automatic";   // this session only - re-checked at every start
                     if (dohNoticeShown) return;
                     dohNoticeShown = true;
-                    Heal("Your encrypted DNS provider is blocked on this network (" + ex.Message + "), so CSI Bastion is using normal DNS for this session and will retry every 5 minutes.");
+                    Heal("Your encrypted DNS provider is blocked on this network (" + ex.Message + "), so CSI BastionBrowser is using normal DNS for this session and will retry every 5 minutes.");
                 }
             }
         }
@@ -405,7 +583,7 @@ namespace Bastion
                     BeginInvoke((Action)(async () =>
                     {
                         relayDisabled = true;
-                        Heal("This network doesn't allow CSI Bastion's private DNS relay, so the engine now connects directly. Pages will keep working.");
+                        Heal("This network doesn't allow CSI BastionBrowser's private DNS relay, so the engine now connects directly. Pages will keep working.");
                         await RestartEngineAsync("relay blocked by network");
                     }));
                 }
@@ -432,8 +610,8 @@ namespace Bastion
                 }
                 catch (WebView2RuntimeNotFoundException)
                 {
-                    MessageBox.Show(this, "CSI Bastion needs the Microsoft Edge WebView2 Runtime, which is missing on this PC.\n\n" +
-                        "Install it (free) from:\nhttps://developer.microsoft.com/microsoft-edge/webview2/", "CSI Bastion", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, "CSI BastionBrowser needs the Microsoft Edge WebView2 Runtime, which is missing on this PC.\n\n" +
+                        "Install it (free) from:\nhttps://developer.microsoft.com/microsoft-edge/webview2/", "CSI BastionBrowser", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return false;
                 }
                 catch (Exception ex)
@@ -458,7 +636,7 @@ namespace Bastion
                 }
                 await Task.Delay(800);
             }
-            MessageBox.Show(this, "CSI Bastion's engine could not start. Details are in the log folder:\n" + Paths.Logs, "CSI Bastion", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, "CSI BastionBrowser's engine could not start. Details are in the log folder:\n" + Paths.Logs, "CSI BastionBrowser", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
 
@@ -530,8 +708,8 @@ namespace Bastion
             {
                 dohHealed = true;
                 DohResolver.Mode = "automatic";   // this session only
-                Heal("This network blocks encrypted DNS, so CSI Bastion switched to automatic mode (encrypted whenever the network allows).");
-                if (tab.Core != null) tab.Core.Reload();
+                Heal("This network blocks encrypted DNS, so CSI BastionBrowser switched to automatic mode (encrypted whenever the network allows).");
+                tab.Reload();
             }
             else
             {
@@ -544,8 +722,10 @@ namespace Bastion
         {
             Log.Info("Network " + (available ? "available" : "lost"));
             if (!available) { SetHealth("\u25CF Offline", Color.Firebrick); return; }
+            // A different network may allow NordVPN: retry the server list straight away instead of waiting out the back-off.
+            if (Settings.Current.TunnelActive && Settings.Current.IsNord) { NordVpn.ResetBackoff(); tunnelOffOffered = false; var _ = CheckTunnelAsync(true); }
             int n = 0;
-            foreach (var t in tabs.Where(t => t.LastLoadFailedNetwork && t.Core != null)) { t.LastLoadFailedNetwork = false; t.Core.Reload(); n++; }
+            foreach (var t in tabs.Where(t => t.LastLoadFailedNetwork && t.Core != null)) { t.LastLoadFailedNetwork = false; t.Reload(); n++; }
             if (n > 0) Heal("Network came back - " + n + " tab(s) reloaded automatically.");
             HealthCheck();
         }
@@ -688,7 +868,7 @@ namespace Bastion
                     case "history": tab.ShowInternal("bastion://history", "History", Pages.History(null)); break;
                     case "settings": tab.ShowInternal("", "New tab", Pages.NewTab(tab.IsPrivate, false), "bastion://newtab"); BeginInvoke((Action)ShowSettings); break;
                     case "whatsnew": tab.ShowInternal("bastion://whatsnew", "What's new", Pages.WhatsNew(Version, ReadChangelog())); break;
-                    default: tab.ShowInternal(url, "Not found", Pages.Message("Page not found", "CSI Bastion has no page called '" + page + "'.")); break;
+                    default: tab.ShowInternal(url, "Not found", Pages.Message("Page not found", "CSI BastionBrowser has no page called '" + page + "'.")); break;
                 }
                 return;
             }
@@ -700,9 +880,9 @@ namespace Bastion
         void ReloadOrStop()
         {
             if (current == null || current.Core == null) return;
-            if (current.IsLoading) current.Core.Stop();
+            if (current.IsLoading) current.Stop();
             else if (current.IsInternal) OpenUrl(current, current.RestoreUrl);
-            else current.Core.Reload();
+            else current.Reload();
         }
 
         void Zoom(double factor)
@@ -720,12 +900,15 @@ namespace Bastion
             {
                 case "go": if (tab == current) Go(arg); break;
                 case "home": OpenUrl(tab, Settings.Current.HomePage); break;
-                case "back": if (tab.Core.CanGoBack) tab.Core.GoBack(); else OpenUrl(tab, Settings.Current.HomePage); break;
+                case "back": if (tab.Core.CanGoBack) tab.GoBack(); else OpenUrl(tab, Settings.Current.HomePage); break;
                 case "open": if (arg == "settings") ShowSettings(); else OpenUrl(tab, "bastion://" + arg); break;
                 case "insecure": tab.AllowInsecureAndGo(arg); break;
                 case "history": tab.ShowInternal("bastion://history", "History", Pages.History(arg)); break;
                 case "clearhistory": Store.History.Clear(); Store.SaveAll(); RefreshAutocomplete(); tab.ShowInternal("bastion://history", "History", Pages.History(null)); break;
                 case "diag": DiagCommand(tab, arg); break;
+                case "pref":
+                    if (arg == "protection:open" || arg == "protection:closed") { Settings.Current.NewTabProtectionOpen = arg == "protection:open"; Settings.Current.Save(); }
+                    break;
             }
         }
 
@@ -733,12 +916,19 @@ namespace Bastion
         void ShowDiagnostics(BrowserTab tab)
         {
             var engine = new Dictionary<string, string>();
-            engine["CSI Bastion version"] = Version + (safeMode ? " (safe mode)" : "");
+            engine["CSI BastionBrowser version"] = Version + (safeMode ? " (safe mode)" : "");
             engine["Engine"] = "Chromium via Microsoft Edge WebView2 " + (Env != null ? Env.BrowserVersionString : "not running");
             engine["WebView2 SDK"] = typeof(CoreWebView2Environment).Assembly.GetName().Version.ToString();
             engine["Hardening flags"] = CurrentArgs();
             engine["Encrypted DNS"] = (LocalProxy.Running ? DohResolver.Mode : "off") + " via " + DohResolver.Template + (DohResolver.Template != Settings.Current.DohTemplate() ? " (fallback provider; " + Settings.Current.DohProvider + " is blocked here)" : "") + " - " + DohResolver.Stats();
+            if (Settings.DebugPort > 0) engine["WARNING: test mode"] = "DevTools port " + Settings.DebugPort + " is open on 127.0.0.1 (CSI_BASTIONBROWSER_DEBUG_PORT). Programs on this PC can control the browser. Remove the variable for normal use.";
+            if (!Updater.ApiBase.StartsWith("https://api.github.com")) engine["WARNING: test update source"] = "Updates come from the local test service " + Updater.ApiBase + " (CSI_BASTIONBROWSER_UPDATE_API). Remove the variable for normal use.";
             engine["Advanced ad blocking"] = AdBlock.Status;
+            var us = Settings.Current;
+            engine["Updates"] = "source " + (Updater.Source(us) ?? "not set") + (us.GetUpdateToken().Length > 0 ? " (access token saved)" : "") +
+                " - automatic check " + (us.AutoUpdateCheckOn ? "on" : "off") + " - last check " + (us.LastUpdateCheck == DateTime.MinValue ? "never" : us.LastUpdateCheck.ToString("g")) +
+                (Updater.Available != null ? " - version " + Updater.Available.VersionText + " available" : "") + (Updater.LastError != null ? " - last problem: " + Updater.LastError : "") +
+                " - previous version kept: " + (Updater.BackupVersion() ?? "none");
             engine["Private DNS relay"] = LocalProxy.Stats() + (relayDisabled ? " (disabled by self-healing: network blocks it)" : "");
             engine["Proxy"] = Settings.Current.Proxy.Length > 0 ? Settings.Current.Proxy : "none";
             var ts = Settings.Current;
@@ -765,7 +955,7 @@ namespace Bastion
             catch (Exception ex) { procs.Add(new[] { "error", ex.Message }); }
             var sec = tabs.Where(t => t != tab && t.Security != null && t.Security.IsHttps).Select(t => t.Security).LastOrDefault();
             if (current != null && current != tab && current.Security != null) sec = current.Security;
-            tab.ShowInternal("bastion://diagnostics", "Security check-up", Pages.Diagnostics(engine, procs, sec, lastSelfTest, selfTestRunning, Healing));
+            tab.ShowInternal("bastion://diagnostics", "Security check-up", Pages.Diagnostics(engine, procs, sec, lastSelfTest, selfTestRunning, Healing, TunnelDiagnosis.Run(Settings.Current)));
         }
 
         async void DiagCommand(BrowserTab tab, string arg)
@@ -781,9 +971,10 @@ namespace Bastion
                     if (tabs.Contains(tab)) ShowDiagnostics(tab);
                     break;
                 case "copy":
-                    var lines = new List<string> { "CSI Bastion " + Version + " report " + DateTime.Now, "Engine " + (Env != null ? Env.BrowserVersionString : "-"),
+                    var lines = new List<string> { "CSI BastionBrowser " + Version + " report " + DateTime.Now, "Engine " + (Env != null ? Env.BrowserVersionString : "-"),
                         "Flags " + CurrentArgs() };
                     if (lastSelfTest != null) lines.AddRange(lastSelfTest.Select(x => x.Status + "  " + x.Name + ": " + x.Detail));
+                    lines.AddRange(TunnelDiagnosis.Run(Settings.Current).Lines());
                     lines.AddRange(Healing);
                     lines.AddRange(Log.RecentLines().Skip(Math.Max(0, Log.RecentLines().Count - 100)));
                     Clipboard.SetText(string.Join(Environment.NewLine, lines));
@@ -843,7 +1034,7 @@ namespace Bastion
             fwdBtn.Enabled = t.Core != null && t.Core.CanGoForward;
             reloadBtn.Text = t.IsLoading ? "\uE711" : "\uE72C";
             starBtn.Text = Store.Bookmarks.Any(b => b.Url == t.DisplayUrl) ? "\uE735" : "\uE734";
-            Text = (t.IsPrivate ? "[Private] " : "") + t.Title + " - CSI Bastion";
+            Text = (t.IsPrivate ? "[Private] " : "") + t.Title + " - CSI BastionBrowser";
             shieldBtn.Invalidate();
         }
 
@@ -863,7 +1054,7 @@ namespace Bastion
         static void ShieldState(BrowserTab t, out string glyph, out string label, out Color col)
         {
             glyph = "\uE72E"; label = "Secure"; col = Color.SeaGreen;
-            if (t == null || t.IsInternal || string.IsNullOrEmpty(t.DisplayUrl)) { glyph = "\uE83D"; label = t != null && t.IsPrivate ? "Private" : "CSI Bastion"; col = t != null && t.IsPrivate ? Color.MediumPurple : Color.SlateGray; return; }
+            if (t == null || t.IsInternal || string.IsNullOrEmpty(t.DisplayUrl)) { glyph = "\uE83D"; label = t != null && t.IsPrivate ? "Private" : "CSI BastionBrowser"; col = t != null && t.IsPrivate ? Color.MediumPurple : Color.SlateGray; return; }
             var s = t.Security;
             if (s == null) { if (!t.DisplayUrl.StartsWith("https:")) { glyph = "\uE7BA"; label = "Not secure"; col = Color.Firebrick; } return; }
             switch (s.Level)
@@ -893,7 +1084,7 @@ namespace Bastion
             string body;
             var s = t.Security;
             if (t.IsInternal || string.IsNullOrEmpty(t.DisplayUrl))
-                body = "This is a built-in CSI Bastion page. It never leaves your computer.";
+                body = "This is a built-in CSI BastionBrowser page. It never leaves your computer.";
             else if (s == null && t.DisplayUrl.StartsWith("https:"))
                 body = "Your connection to " + host + " is encrypted. (Connection details are still loading.)";
             else if (s == null || !s.IsHttps)
@@ -1061,8 +1252,8 @@ namespace Bastion
                     var ns = Settings.Current;
                     if (ns.TunnelActive && ns.IsNord)
                     {
-                        string err = await Task.Run(() => NordVpn.EnsureServers(ns, false));   // new country = new server list
-                        if (err != null) Heal("NordVPN tunnel: " + err + ".");
+                        NordVpn.ResetBackoff(); lastNordKind = null; tunnelOffOffered = false;   // new settings deserve a fresh try
+                        await RefreshNordAsync(false, true);                                     // new country = new server list
                     }
                     await CheckTunnelAsync(false);       // verify a new tunnel before any traffic uses it
                     StartTunnelMonitor();

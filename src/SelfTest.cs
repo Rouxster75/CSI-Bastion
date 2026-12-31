@@ -1,4 +1,4 @@
-// CSI Bastion - automated security self-test. Runs in a hidden tab and verifies the protections really work.
+// CSI BastionBrowser - automated security self-test. Runs in a hidden tab and verifies the protections really work.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 
-namespace Bastion
+namespace BastionBrowser
 {
     public static class SelfTest
     {
@@ -71,6 +71,16 @@ namespace Bastion
                     add("Encrypted tunnel", "WARN", "configured but disabled by the work-device guard: " + s0.GuardReason());
                 else if (s0.TunnelActive)
                 {
+                    if (s0.IsNord)
+                    {
+                        var nf = NordVpn.LastFailure;
+                        add("NordVPN server list", s0.TunnelHost != null ? (nf == null ? "PASS" : "WARN") : "FAIL",
+                            s0.TunnelHost != null ? s0.NordServers.Count + " server(s), using " + s0.TunnelHost + (nf != null ? " (latest refresh failed: " + nf.Title + ")" : "")
+                                                  : (nf != null ? nf.Title + ". " + nf.Advice + " [" + nf.Technical + "]" : "not loaded"));
+                        var rep = TunnelDiagnosis.Run(s0);
+                        add("Tunnel diagnosis", rep.Level == "ok" ? "PASS" : rep.Level == "warn" ? "WARN" : "FAIL", rep.Verdict + (rep.Action.Length > 0 ? " - " + rep.Action : ""));
+                        if (s0.TunnelHost == null) goto TunnelDone;   // nothing to connect to: no point probing
+                    }
                     var ts = await Task.Run(() => TunnelMonitor.Probe(s0.TunnelHost, s0.TunnelPort, s0.TunnelUser, s0.GetTunnelPassword()));
                     add("Tunnel server certificate", ts.State == "intercepted" || ts.State == "cert-invalid" ? "FAIL" : ts.Issuer != null ? "PASS" : "WARN",
                         ts.Issuer != null ? "issued by " + ts.Issuer + ", valid until " + ts.CertExpires.ToString("d MMM yyyy") + ((ts.CertExpires - DateTime.Now).TotalDays < 14 ? " (renewal may be failing!)" : " (auto-renewed by the server)") : ts.Detail);
@@ -90,6 +100,7 @@ namespace Bastion
                     }
                 }
 
+                TunnelDone:
                 // 4. Encrypted DNS
                 if (s0.GuardReason() != null) add("Encrypted DNS", "WARN", "using your organisation's DNS (work-device guard on): " + s0.GuardReason());
                 else if (s0.TunnelActive) add("Encrypted DNS", "PASS", "names are resolved at your tunnel server");
@@ -120,17 +131,17 @@ namespace Bastion
                 if (s0.BlockTrackers)
                 {
                     await Nav(tab, "https://example.com/", 20000);
-                    // (a) CSI Bastion's own blocker: a sentinel domain that only CSI Bastion's list contains.
+                    // (a) CSI BastionBrowser's own blocker: a sentinel domain that only CSI BastionBrowser's list contains.
                     long before = Blocklist.BlockedCount;
                     await Eval(tab, "fetch('https://" + Blocklist.Sentinel + "/t.js',{mode:'no-cors'}).then(function(){return 'loaded'},function(){return 'blocked'})");
                     await Task.Delay(300);
                     bool own = Blocklist.BlockedCount > before;
-                    // (b) Real-world trackers: blocked if the request never completes (by CSI Bastion or the engine's tracking prevention).
+                    // (b) Real-world trackers: blocked if the request never completes (by CSI BastionBrowser or the engine's tracking prevention).
                     string real = await Eval(tab, "Promise.all(['https://www.google-analytics.com/analytics.js','https://securepubads.g.doubleclick.net/tag/js/gpt.js','https://connect.facebook.net/en_US/fbevents.js']" +
                         ".map(function(u){return fetch(u,{mode:'no-cors',cache:'no-store'}).then(function(r){return r.type=='opaque'&&r.status==0?'loaded':'blocked'},function(){return 'blocked'})})).then(function(a){return a.join(',')})");
                     int realBlocked = (real ?? "").Split(',').Count(x => x == "blocked");
                     add("Tracker blocking", own && realBlocked == 3 ? "PASS" : "FAIL",
-                        (own ? "CSI Bastion blocklist active (" + Blocklist.Count.ToString("N0") + " domains)" : "CSI Bastion blocklist did NOT intercept the test request") +
+                        (own ? "CSI BastionBrowser blocklist active (" + Blocklist.Count.ToString("N0") + " domains)" : "CSI BastionBrowser blocklist did NOT intercept the test request") +
                         "; " + realBlocked + "/3 real trackers (Google Analytics, DoubleClick, Facebook Pixel) blocked");
                 }
                 else add("Tracker blocking", "WARN", "turned off in settings");

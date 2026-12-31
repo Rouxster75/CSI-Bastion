@@ -1,4 +1,4 @@
-// CSI Bastion - one browser tab: a hardened Chromium (WebView2) instance with its own policies.
+﻿// CSI BastionBrowser - one browser tab: a hardened Chromium (WebView2) instance with its own policies.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 
-namespace Bastion
+namespace BastionBrowser
 {
     // TLS facts for the page, read straight from the engine (Chrome DevTools Protocol securityDetails).
     public class SecurityInfo
@@ -72,6 +72,9 @@ namespace Bastion
         // Internal-page (bastion://) state. The token prevents web pages from sending commands to the browser.
         public static readonly string MessageToken = Guid.NewGuid().ToString("N");
         bool pendingInternal;
+        // Built-in pages are shown with NavigateToString (a data: URI). Remember which data: URIs are ours, so that Back/Forward
+        // to one of them is still recognised as a built-in page (address bar, title, and its buttons keep working).
+        readonly Dictionary<string, string[]> internalPages = new Dictionary<string, string[]>();
         public bool IsInternal;
 
         readonly Dictionary<string, SecurityInfo> docSecurity = new Dictionary<string, SecurityInfo>();
@@ -81,6 +84,7 @@ namespace Bastion
         string upgradeHttpsUrl, upgradeOriginalUrl; ulong upgradeNavId;
         string typedHost, typedText; int typoStage;
         int retryCount, unresponsiveCount, rendererCrashes, navGeneration;
+        ulong currentNavId;   // the navigation the user is waiting for; older ones that finish late are ignored
         string certBlocked, certBlockedUrl;
         DateTime lastRendererCrash = DateTime.MinValue;
 
@@ -273,7 +277,7 @@ namespace Bastion
             if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out u)) return;
             if (Blocklist.IsBlocked(u.Host))
             {
-                e.Response = Core.Environment.CreateWebResourceResponse(null, 403, "Blocked by CSI Bastion", "");
+                e.Response = Core.Environment.CreateWebResourceResponse(null, 403, "Blocked by CSI BastionBrowser", "");
                 System.Threading.Interlocked.Increment(ref Blocklist.BlockedCount);
                 BlockedOnPage++;
             }
@@ -293,9 +297,16 @@ namespace Bastion
             }
             retryCount = 0;
             PendingUrl = url;
+            currentNavId = 0;   // whatever was loading is now replaced: its late "aborted" result must not be acted on
             try { Core.Navigate(url); }
             catch (ArgumentException) { Log.Warn("Invalid URL rejected: " + url); ShowFriendlyError(url, "That address isn't valid."); }
         }
+
+        // Back / Forward / Reload through the tab, so the load they replace is marked as superseded.
+        public void GoBack() { if (Core != null && Core.CanGoBack) { currentNavId = 0; retryCount = 0; Core.GoBack(); } }
+        public void GoForward() { if (Core != null && Core.CanGoForward) { currentNavId = 0; retryCount = 0; Core.GoForward(); } }
+        public void Reload() { if (Core != null) { currentNavId = 0; Core.Reload(); } }
+        public void Stop() { if (Core != null) { currentNavId = 0; IsLoading = false; Core.Stop(); Raise(); } }   // stopped on purpose: not a failure to retry
 
         public string InternalRoute;   // what to reopen after a restart (e.g. bastion://newtab)
         public string RestoreUrl
@@ -314,14 +325,34 @@ namespace Bastion
             DisplayUrl = displayUrl;
             Title = title;
             PendingUrl = displayUrl;
+            currentNavId = 0;
             Core.NavigateToString(html);
             Raise();
         }
 
         void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
         {
-            if (pendingInternal) { pendingInternal = false; IsInternal = true; }
-            else IsInternal = false;
+            currentNavId = e.NavigationId;
+            bool isData = e.Uri != null && e.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase);
+            string[] known;
+            if (pendingInternal && isData)
+            {
+                // The page ShowInternal asked for. Only a data: navigation can be it: anything else that starts in
+                // between (a retry, a redirect, a typed address) must not take over the built-in page's privileges.
+                pendingInternal = false; IsInternal = true;
+                if (internalPages.Count > 40) internalPages.Clear();
+                internalPages[e.Uri] = new[] { DisplayUrl, Title, InternalRoute };
+            }
+            else if (isData && internalPages.TryGetValue(e.Uri, out known))
+            {
+                IsInternal = true;   // Back/Forward to one of our pages
+                DisplayUrl = known[0]; Title = known[1]; InternalRoute = known[2];
+            }
+            else
+            {
+                IsInternal = false;
+                if (!isData) pendingInternal = false;   // a newer navigation replaced the pending built-in page
+            }
             IsLoading = true;
             BlockedOnPage = 0;
             if (!e.IsRedirected) { certBlocked = null; navGeneration++; }
@@ -351,6 +382,13 @@ namespace Bastion
         {
             if (suppressedNavs.Remove(e.NavigationId)) return;
             string navUri; navUris.TryGetValue(e.NavigationId, out navUri); navUris.Remove(e.NavigationId);
+            if (e.NavigationId != currentNavId)
+            {
+                // A newer navigation replaced this one (e.g. Go pressed on the start page). Its "aborted" result is not a
+                // connection problem: retrying it would reload the old page over the one the user just asked for.
+                if (!e.IsSuccess) Log.Info("Superseded navigation ignored (" + e.WebErrorStatus + "): " + (navUri ?? "?"));
+                return;
+            }
             IsLoading = false;
             bool wasUpgrade = upgradeNavId != 0 && e.NavigationId == upgradeNavId;
             if (wasUpgrade) upgradeNavId = 0;
@@ -386,7 +424,7 @@ namespace Bastion
             else
             {
                 var st = e.WebErrorStatus;
-                Log.Warn("Navigation failed (" + st + "): " + Core.Source);
+                Log.Warn("Navigation failed (" + st + "): " + (navUri ?? Core.Source) + (IsInternal ? " [built-in page]" : ""));
                 if (certBlocked != null)
                 {
                     // Never retried: the site's identity could not be verified.
@@ -405,7 +443,7 @@ namespace Bastion
                 {
                     HandleDnsFailure();
                 }
-                else if (IsTransient(st) && retryCount < 3)
+                else if (IsTransient(st) && retryCount < 3 && !IsInternal && navUri != null && (navUri.StartsWith("https:") || navUri.StartsWith("http:")))
                 {
                     // Self-healing: retry with exponential backoff (1s, 2s, 4s).
                     LastLoadFailedNetwork = true;
@@ -415,8 +453,9 @@ namespace Bastion
                     if (StatusText != null) StatusText(this, "Connection problem - retrying automatically (" + retryCount + "/3)...");
                     var t = new Timer { Interval = delay };
                     int gen = navGeneration;
-                    // Only retry if the user hasn't navigated somewhere else in the meantime.
-                    t.Tick += delegate { t.Stop(); t.Dispose(); if (Core != null && gen == navGeneration) Core.Reload(); };
+                    string again = navUri;
+                    // Only retry if the user hasn't navigated somewhere else in the meantime; retry the address that failed.
+                    t.Tick += delegate { t.Stop(); t.Dispose(); if (Core != null && gen == navGeneration && !IsLoading) { try { Core.Navigate(again); } catch (ArgumentException) { } } };
                     t.Start();
                 }
                 else if (IsTransient(st))
@@ -524,7 +563,7 @@ namespace Bastion
                     else
                     {
                         ShowInternal(DisplayUrl, "Page crashed", Pages.Message("This page keeps crashing",
-                            "CSI Bastion restored it 3 times. It may be broken or using too much memory. Press Reload to try again."));
+                            "CSI BastionBrowser restored it 3 times. It may be broken or using too much memory. Press Reload to try again."));
                     }
                     return;
             }

@@ -9,3 +9,5 @@ dist/
 settings.json
 obj/
 vendor/
+# Update source for the built-in updater (kept out of the repository)
+update-source.txt

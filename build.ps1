@@ -1,12 +1,12 @@
-# Builds CSI Bastion with the C# compiler that ships with Windows (.NET Framework 4.8).
-# No SDK, Node or Visual Studio required. Output: .\bin\CSI-Bastion.exe
+# Builds CSI BastionBrowser with the C# compiler that ships with Windows (.NET Framework 4.8).
+# No SDK, Node or Visual Studio required. Output: .\bin\CSI-BastionBrowser.exe
 #
 # Versioning (MAJOR.MINOR.PATCH, kept in the VERSION file):
 #   .\build.ps1                    build the current version
 #   .\build.ps1 -Bump major        big new features or changed defaults   2.3.1 -> 3.0.0
 #   .\build.ps1 -Bump minor        new features / improvements             2.3.1 -> 2.4.0
 #   .\build.ps1 -Bump patch        fixes only                              2.3.1 -> 2.3.2
-#   .\build.ps1 -Package           also create dist\CSI-Bastion-<version>-win-x64.zip
+#   .\build.ps1 -Package           also create dist\CSI-BastionBrowser-<version>-win-x64.zip
 # -Bump also adds a section for the new version at the top of CHANGELOG.md for you to fill in.
 param([ValidateSet('major', 'minor', 'patch')][string]$Bump, [switch]$Package)
 $ErrorActionPreference = 'Stop'
@@ -52,11 +52,11 @@ $versionInfo = Join-Path $obj 'VersionInfo.g.cs'
 "@, $utf8)
 
 $sources = @(Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object { $_.FullName }) + $versionInfo
-$refs = @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll','System.Security.dll',
+$refs = @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll','System.Security.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll',
           (Join-Path $root 'lib\Microsoft.Web.WebView2.Core.dll'))
 $cscArgs = @('/nologo','/target:winexe','/platform:x64','/optimize+','/nowarn:1998,4014',
-             "/out:$(Join-Path $bin 'CSI-Bastion.exe')") + ($refs | ForEach-Object { "/reference:$_" }) + $sources
-$icon = Join-Path $root 'assets\csi-bastion.ico'
+             "/out:$(Join-Path $bin 'CSI-BastionBrowser.exe')") + ($refs | ForEach-Object { "/reference:$_" }) + $sources
+$icon = Join-Path $root 'assets\csi-bastionbrowser.ico'
 if (Test-Path $icon) { $cscArgs += "/win32icon:$icon" }
 
 & $csc @cscArgs
@@ -70,18 +70,30 @@ if (Test-Path $ext) { Remove-Item $ext -Recurse -Force }
 New-Item -ItemType Directory -Force (Split-Path $ext) | Out-Null
 Copy-Item $ubol $ext -Recurse
 Copy-Item (Join-Path $root 'CHANGELOG.md') $bin -Force
-Write-Host "Built $(Join-Path $bin 'CSI-Bastion.exe') - version $v" -ForegroundColor Green
+if (Test-Path (Join-Path $root 'update-source.txt')) { Copy-Item (Join-Path $root 'update-source.txt') $bin -Force }
+Write-Host "Built $(Join-Path $bin 'CSI-BastionBrowser.exe') - version $v" -ForegroundColor Green
 
 # ---- package
 if ($Package) {
-    $dist = Join-Path $root "dist\CSI-Bastion-$v"
-    $zip  = Join-Path $root "dist\CSI-Bastion-$v-win-x64.zip"
+    $dist = Join-Path $root "dist\CSI-BastionBrowser-$v"
+    $zip  = Join-Path $root "dist\CSI-BastionBrowser-$v-win-x64.zip"
     if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
     New-Item -ItemType Directory -Force $dist | Out-Null
-    Copy-Item (Join-Path $bin 'CSI-Bastion.exe'), (Join-Path $bin '*.dll'), (Join-Path $bin 'extensions') $dist -Recurse
+    Copy-Item (Join-Path $bin 'CSI-BastionBrowser.exe'), (Join-Path $bin '*.dll'), (Join-Path $bin 'extensions') $dist -Recurse
     Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'CHANGELOG.md'), (Join-Path $root 'install.ps1'), (Join-Path $root 'THIRD-PARTY-NOTICES.md') $dist
     Copy-Item (Join-Path $root 'lib\WebView2-LICENSE.txt'), (Join-Path $root 'lib\WebView2-NOTICE.txt') $dist
+    # Update source for the built-in updater (owner/repository); kept out of the source repository.
+    if (Test-Path (Join-Path $root 'update-source.txt')) { Copy-Item (Join-Path $root 'update-source.txt') $dist }
     if (Test-Path $zip) { Remove-Item $zip }
-    Compress-Archive (Join-Path $dist '*') $zip
+    # Standard zip entry names (forward slashes). Compress-Archive in Windows PowerShell 5.1 writes backslashes.
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $za = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
+    try {
+        $base = (Resolve-Path $dist).Path.TrimEnd('\') + '\'
+        foreach ($f in Get-ChildItem $dist -Recurse -File) {
+            $entry = $f.FullName.Substring($base.Length).Replace('\', '/')
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($za, $f.FullName, $entry, 'Optimal')
+        }
+    } finally { $za.Dispose() }
     Write-Host "Packaged $zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB)" -ForegroundColor Green
 }

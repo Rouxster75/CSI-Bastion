@@ -1,4 +1,4 @@
-// CSI Bastion - private DNS relay.
+// CSI BastionBrowser - private DNS relay.
 // A local SOCKS5 proxy (127.0.0.1 only) that the engine sends connections through. Hostnames are resolved with
 // DNS-over-HTTPS (RFC 8484) so the network never sees plain DNS lookups. Traffic is relayed untouched: TLS stays end-to-end.
 using System;
@@ -13,7 +13,7 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Bastion
+namespace BastionBrowser
 {
     public static class DohResolver
     {
@@ -113,7 +113,7 @@ namespace Bastion
                         if (Dns.GetHostAddresses(host).Length > 0)
                         {
                             Mode = "automatic";
-                            if (Healed != null) Healed("This network blocks encrypted DNS, so CSI Bastion switched to automatic mode for this session (it re-checks at every start).");
+                            if (Healed != null) Healed("This network blocks encrypted DNS, so CSI BastionBrowser switched to automatic mode for this session (it re-checks at every start).");
                         }
                     }
                     catch { }
@@ -155,7 +155,7 @@ namespace Bastion
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Accept = "application/dns-message";
             req.Timeout = 5000; req.ReadWriteTimeout = 5000;
-            req.UserAgent = "CSI-Bastion";
+            req.UserAgent = "CSI-BastionBrowser";
             req.KeepAlive = true;
             using (var resp = (HttpWebResponse)req.GetResponse())
             using (var s = resp.GetResponseStream())

@@ -1,6 +1,6 @@
 # Third-party software
 
-CSI Bastion includes the following third-party software.
+CSI BastionBrowser includes the following third-party software.
 
 | Component | Version | Licence | Source |
 |---|---|---|---|
@@ -11,4 +11,4 @@ uBlock Origin Lite is redistributed unmodified, exactly as published in its offi
 
 The browser engine itself is the Microsoft Edge WebView2 Runtime, which is installed separately with Windows and updated by Microsoft.
 
-NordVPN is a trademark of Nord Security. CSI Bastion is not affiliated with or endorsed by Nord Security. The NordVPN tunnel option connects to NordVPN's servers using the subscription and service credentials of the person using it.
+NordVPN is a trademark of Nord Security. CSI BastionBrowser is not affiliated with or endorsed by Nord Security. The NordVPN tunnel option connects to NordVPN's servers using the subscription and service credentials of the person using it.

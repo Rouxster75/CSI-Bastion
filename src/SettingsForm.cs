@@ -1,10 +1,10 @@
-// CSI Bastion - friendly settings dialog with one-click presets.
+// CSI BastionBrowser - friendly settings dialog with one-click presets.
 using System;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace Bastion
+namespace BastionBrowser
 {
     public class SettingsForm : Form
     {
@@ -13,6 +13,7 @@ namespace Bastion
         TextBox home, proxy;
         CheckBox httpsOnly, trackers, adblock, strictTp, webrtc, passwords, clearExit, gpu, restore, tunnelOn, killSwitch;
         ComboBox provider, nordCountry;
+        CheckBox autoUpdate; TextBox updateRepo, updateToken; Label updateResult;
         Label credHint;
         TextBox tunnelServer, tunnelUser, tunnelPass;
         CheckBox guard;
@@ -53,7 +54,7 @@ namespace Bastion
 
         public SettingsForm(Settings s)
         {
-            Text = "CSI Bastion settings";
+            Text = "CSI BastionBrowser settings";
             Font = new Font("Segoe UI", 10f);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
@@ -81,8 +82,8 @@ namespace Bastion
 
             Heading("Searching");
             search = Combo("Search engine", Settings.SearchEngines.Keys.ToArray());
-            home = TextField("Home page", "bastion://newtab shows the CSI Bastion start page");
-            restore = Check("Reopen my tabs when CSI Bastion starts", "");
+            home = TextField("Home page", "bastion://newtab shows the CSI BastionBrowser start page");
+            restore = Check("Reopen my tabs when CSI BastionBrowser starts", "");
 
             Heading("Encryption & privacy");
             httpsOnly = Check("HTTPS-Only mode", "Always use encrypted connections, and warn before any unencrypted site.");
@@ -91,11 +92,11 @@ namespace Bastion
             dohProvider = Combo("Private DNS provider", Settings.DohProviders.Keys.ToArray(), true);
             Hint("Or type your own DoH address, e.g. https://dns.nextdns.io/yourid");
             trackers = Check("Block trackers, malicious ads and crypto-miners", "");
-            adblock = Check("Advanced ad blocking (uBlock Origin Lite)", "Blocks ads and trackers with EasyList, EasyPrivacy, uBlock filters and malware lists. Bundled with CSI Bastion; no data leaves your PC.");
+            adblock = Check("Advanced ad blocking (uBlock Origin Lite)", "Blocks ads and trackers with EasyList, EasyPrivacy, uBlock filters and malware lists. Bundled with CSI BastionBrowser; no data leaves your PC.");
             strictTp = Check("Strict tracking prevention", "Blocks most cross-site tracking. A few sites may need you to sign in again.");
             webrtc = Check("Prevent WebRTC from revealing my real IP address", "");
             passwords = Check("Offer to save passwords", "Off by default. A dedicated password manager is safer.");
-            clearExit = Check("Clear cookies, cache and history when I close CSI Bastion", "");
+            clearExit = Check("Clear cookies, cache and history when I close CSI BastionBrowser", "");
 
             Heading("Network routing (advanced)");
             proxy = TextField("Proxy / tunnel", "Leave empty for normal use. Tor: socks5://127.0.0.1:9050   VPN or corporate proxy: http://host:port");
@@ -114,7 +115,7 @@ namespace Bastion
             provider = Combo("Tunnel provider", new[] { "My own server", "NordVPN (HTTPS proxy)" });
             tunnelServer = TextField("Tunnel server", "Your server's domain name, e.g. tunnel.example.com (port 443 unless you add :port)");
             nordCountry = Combo("NordVPN country", NordVpn.Countries.Select(c => c[0]).ToArray());
-            Hint("CSI Bastion picks NordVPN's recommended (least busy) servers in that country and moves to the next one if a server stops answering.");
+            Hint("CSI BastionBrowser picks NordVPN's recommended (least busy) servers in that country and moves to the next one if a server stops answering.");
             tunnelUser = TextField("User name", "");
             credHint = new Label { ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.75f), Location = new Point(40, y - 4), MaximumSize = new Size(540, 0), Size = new Size(540, 48) };
             body.Controls.Add(credHint); y += 50;
@@ -130,13 +131,22 @@ namespace Bastion
                 test.Enabled = false; tunnelResult.ForeColor = Color.DimGray; tunnelResult.Text = "Testing...";
                 if (IsNordSelected)
                 {
-                    tunnelResult.Text = "Finding NordVPN servers...";
+                    // Check the sign-in details first: the most common mistake is the email login instead of service credentials.
+                    string credProblem = NordVpn.CheckCredentials(user, pw);
+                    if (credProblem != null) { test.Enabled = true; tunnelResult.ForeColor = Color.Firebrick; tunnelResult.Text = "\u2716 " + credProblem; return; }
+                    tunnelResult.Text = "Step 1 of 2: finding NordVPN servers...";
                     string cc = NordVpn.Countries[Math.Max(0, nordCountry.SelectedIndex)][1];
-                    System.Collections.Generic.List<string> list = null; string err = null;
-                    await System.Threading.Tasks.Task.Run(() => { try { list = NordVpn.FetchServers(cc); } catch (Exception ex) { err = ex.Message; } });
-                    if (list == null || list.Count == 0) { test.Enabled = true; tunnelResult.ForeColor = Color.Firebrick; tunnelResult.Text = "\u2716 Couldn't get NordVPN's server list" + (err != null ? " (" + err + ")" : "") + "."; return; }
+                    System.Collections.Generic.List<string> list = null;
+                    var failure = await System.Threading.Tasks.Task.Run(() => NordVpn.TryFetch(cc, out list));
+                    if (failure != null)
+                    {
+                        Log.Warn("Test connection: NordVPN server list " + failure.Kind + " [" + failure.Technical + "]");
+                        test.Enabled = true; tunnelResult.ForeColor = Color.Firebrick;
+                        tunnelResult.Text = "\u2716 " + failure.Title + ". " + failure.Advice + (failure.NetworkRefuses && ManagedDevice.Reason != null ? " (This is a work device.)" : "");
+                        return;
+                    }
                     host = list[0]; port = NordVpn.ProxyPort;
-                    tunnelResult.Text = "Testing " + host + "...";
+                    tunnelResult.Text = "Step 2 of 2: testing " + host + "...";
                 }
                 else
                 {
@@ -154,8 +164,28 @@ namespace Bastion
             provider.SelectedIndexChanged += delegate { UpdateProvider(); };
             guard.CheckedChanged += delegate { UpdateGuard(); };
 
+            Heading("Updates");
+            autoUpdate = Check("Check for updates automatically (once a day)", "You're asked before anything is installed. Updates are checked against GitHub's SHA-256 checksum, and the previous version is kept so you can roll back.");
+            updateRepo = TextField("Update source", "Your GitHub repository as owner/name. Leave empty to use the one this copy was built with.");
+            updateToken = TextField("Access token", "Needed only for a private repository: a fine-grained GitHub token with read-only 'Contents' access to that one repository. Stored encrypted for your Windows account. Leave blank to keep the saved token.");
+            updateToken.UseSystemPasswordChar = true;
+            var checkNow = new Button { Text = "Check now", Location = new Point(24, y), Width = 150, Height = 30 };
+            updateResult = new Label { Location = new Point(184, y + 6), MaximumSize = new Size(400, 0), AutoSize = true };
+            checkNow.Click += async delegate
+            {
+                var probe = new Settings { UpdateRepo = updateRepo.Text.Trim(), UpdateTokenProtected = original.UpdateTokenProtected };
+                if (updateToken.Text.Length > 0) probe.SetUpdateToken(updateToken.Text);
+                if (probe.UpdateRepo.Length > 0 && !Updater.IsValidRepo(probe.UpdateRepo)) { updateResult.ForeColor = Color.Firebrick; updateResult.Text = "Enter the repository as owner/name."; return; }
+                checkNow.Enabled = false; updateResult.ForeColor = Color.DimGray; updateResult.Text = "Checking...";
+                string text; bool good;
+                try { var info = await System.Threading.Tasks.Task.Run(() => Updater.Check(probe)); good = true; text = info == null ? "\u2714 You have the latest version (" + AppVersion.Text + ")." : "\u2714 Version " + info.VersionText + " is available - save, then use Menu > Install update."; }
+                catch (Exception ex) { good = false; text = "\u2716 " + ex.Message; }
+                checkNow.Enabled = true; updateResult.ForeColor = good ? Color.SeaGreen : Color.Firebrick; updateResult.Text = text;
+            };
+            body.Controls.Add(checkNow); body.Controls.Add(updateResult); y += 56;
+
             Heading("Stability");
-            gpu = Check("Turn off graphics acceleration", "Use only if pages flicker or crash. CSI Bastion turns this on by itself if needed.");
+            gpu = Check("Turn off graphics acceleration", "Use only if pages flicker or crash. CSI BastionBrowser turns this on by itself if needed.");
 
             Apply(s);
         }
@@ -168,7 +198,9 @@ namespace Bastion
             p.TunnelProvider = IsNordSelected ? "nordvpn" : "own";
             p.NordCountry = NordVpn.Countries[Math.Max(0, nordCountry.SelectedIndex)][1];
             p.NordServers = original.NordServers; p.NordServersCountry = original.NordServersCountry; p.NordServersFetched = original.NordServersFetched;
-            p.LastVersion = original.LastVersion;
+            p.LastVersion = original.LastVersion; p.NewTabProtectionOpen = original.NewTabProtectionOpen;
+            p.UpdateRepo = updateRepo.Text.Trim(); p.UpdateTokenProtected = original.UpdateTokenProtected; p.AutoCheckUpdates = autoUpdate.Checked;
+            p.LastUpdateCheck = original.LastUpdateCheck; p.SkippedVersion = original.SkippedVersion;
             return p;
         }
 
@@ -192,6 +224,9 @@ namespace Bastion
             dohProvider.Text = s.DohProvider;
             trackers.Checked = s.BlockTrackers;
             adblock.Checked = s.AdvancedAdBlocking;
+            autoUpdate.Checked = s.AutoUpdateCheckOn;
+            updateRepo.Text = s.UpdateRepo ?? "";
+            updateToken.Text = "";
             strictTp.Checked = s.StrictTrackingPrevention;
             webrtc.Checked = s.BlockWebRtcLeaks;
             passwords.Checked = s.SavePasswords;
@@ -229,12 +264,26 @@ namespace Bastion
                     TunnelProvider = IsNordSelected ? "nordvpn" : "own",
                     NordCountry = NordVpn.Countries[Math.Max(0, nordCountry.SelectedIndex)][1],
                     NordServers = original.NordServers, NordServersCountry = original.NordServersCountry, NordServersFetched = original.NordServersFetched,
-                    AdvancedAdBlocking = adblock.Checked, LastVersion = original.LastVersion
+                    AdvancedAdBlocking = adblock.Checked, LastVersion = original.LastVersion, NewTabProtectionOpen = original.NewTabProtectionOpen,
+                    UpdateRepo = updateRepo.Text.Trim(), UpdateTokenProtected = original.UpdateTokenProtected, AutoCheckUpdates = autoUpdate.Checked,
+                    LastUpdateCheck = original.LastUpdateCheck, SkippedVersion = original.SkippedVersion
                 };
                 if (tunnelPass.Text.Length > 0) r.SetTunnelPassword(tunnelPass.Text);
+                if (updateToken.Text.Length > 0) r.SetUpdateToken(updateToken.Text);
+                if (r.UpdateRepo.Length > 0 && !Updater.IsValidRepo(r.UpdateRepo))
+                {
+                    MessageBox.Show(this, "Enter the update source as owner/name, for example myname/CSI-BastionBrowser.", "Check settings");
+                    e.Cancel = true; return;
+                }
                 if (r.TunnelEnabled && !r.IsNord && Settings.ParseTunnel(r.TunnelServer).Item1 == null)
                 {
                     MessageBox.Show(this, "Enter your tunnel server as a domain name, e.g. tunnel.example.com", "Check settings");
+                    e.Cancel = true; return;
+                }
+                string nordCred = r.TunnelEnabled && r.IsNord ? NordVpn.CheckCredentials(r.TunnelUser, r.GetTunnelPassword()) : null;
+                if (nordCred != null && r.TunnelUser.Length > 0 && r.GetTunnelPassword().Length > 0)
+                {
+                    MessageBox.Show(this, nordCred, "Check settings");
                     e.Cancel = true; return;
                 }
                 if (r.TunnelEnabled && (r.TunnelUser.Length == 0 || r.GetTunnelPassword().Length == 0))

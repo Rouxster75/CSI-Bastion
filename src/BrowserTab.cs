@@ -60,6 +60,7 @@ namespace Bastion
         public readonly bool IsPrivate;
         public CoreWebView2Controller Controller;
         public CoreWebView2 Core;
+        public bool NoHistory;   // hidden test tabs never add to your history
         public string Title = "New tab";
         public string DisplayUrl = "";
         public Image Favicon;
@@ -113,6 +114,8 @@ namespace Bastion
             Core = Controller.CoreWebView2;
             ApplyHardening();
             Wire();
+            // The ad-blocking extension is ready before the first page loads, so nothing slips through.
+            await AdBlock.EnsureAsync(Core, opts.ProfileName + (IsPrivate ? "/inprivate" : ""));
         }
 
         void ApplyHardening()
@@ -376,7 +379,7 @@ namespace Bastion
                         t.Start();
                     }
                     else Security = new SecurityInfo { Url = src };
-                    if (!IsPrivate) Store.AddHistory(Core.Source, Core.DocumentTitle);
+                    if (!IsPrivate && !NoHistory) Store.AddHistory(Core.Source, Core.DocumentTitle);
                 }
                 if (wasUpgrade) upgradeHttpsUrl = upgradeOriginalUrl = null;
             }

@@ -14,7 +14,7 @@ namespace Bastion
 {
     public class MainForm : Form
     {
-        public const string Version = "1.1.0";
+        public static readonly string Version = AppVersion.Text;   // MAJOR.MINOR.PATCH from the VERSION file
         public CoreWebView2Environment Env;
         readonly List<BrowserTab> tabs = new List<BrowserTab>();
         readonly Stack<string> closedTabs = new Stack<string>();
@@ -196,8 +196,9 @@ namespace Bastion
             add("Clear browsing data", "Ctrl+Shift+Del", () => ClearData());
             add("Developer tools", "F12", () => { if (current != null && current.Core != null) current.Core.OpenDevToolsWindow(); });
             mainMenu.Items.Add(new ToolStripSeparator());
+            add("What's new", "", async () => await OpenTab("bastion://whatsnew", false));
             add("About CSI Bastion", "", () => MessageBox.Show(this,
-                "CSI Bastion " + Version + "\n\nEngine: Chromium (Microsoft Edge WebView2) " + (Env != null ? Env.BrowserVersionString : "") +
+                "CSI Bastion version " + Version + "  (major.minor.patch)\n\nEngine: Chromium (Microsoft Edge WebView2) " + (Env != null ? Env.BrowserVersionString : "") +
                 "\n\nHardened defaults: HTTPS-Only, encrypted DNS, post-quantum TLS, tracker blocking, strict certificate checks, site isolation, self-healing.",
                 "About CSI Bastion", MessageBoxButtons.OK, MessageBoxIcon.Information));
             add("Exit", "", () => Close());
@@ -220,7 +221,7 @@ namespace Bastion
         {
             var s = Settings.Current;
             string want = null;
-            if (st.State == "intercepted" || st.State == "cert-invalid") want = s.TunnelKillSwitch ? "block" : "direct"; // never send the password
+            if (st.State == "intercepted" || st.State == "cert-invalid" || st.State == "misconfigured") want = s.TunnelKillSwitch ? "block" : "direct"; // never send the password
             else if (!st.Ok && !s.TunnelKillSwitch && tunnelFailures >= 2) want = "direct";
             // With the kill switch on and the server merely down, the engine keeps pointing at the tunnel: nothing leaks, and it
             // recovers by itself the moment the server is back.
@@ -228,7 +229,7 @@ namespace Bastion
             Settings.TunnelOverride = want;
             if (want == "block") Heal("Tunnel " + TunnelMonitor.Describe(st) + " - browsing is paused by the kill switch so nothing leaks outside the tunnel. " + st.Detail);
             else if (want == "direct") Heal("Tunnel " + TunnelMonitor.Describe(st) + " - temporarily browsing directly (kill switch is off). It will reconnect automatically.");
-            else Heal("Encrypted tunnel restored - all traffic goes through " + s.TunnelHost + " again.");
+            else Heal("Encrypted tunnel restored - all traffic goes through " + s.TunnelLabel + " again.");
             return true;
         }
 
@@ -245,11 +246,26 @@ namespace Bastion
 
         async Task CheckTunnelAsync(bool restartIfChanged)
         {
-            if (!Settings.Current.TunnelActive) { Settings.TunnelOverride = null; ShowTunnelStatus(null); return; }
+            var s = Settings.Current;
+            if (!s.TunnelActive) { Settings.TunnelOverride = null; ShowTunnelStatus(null); return; }
+            if (s.IsNord && s.TunnelHost == null)
+            {
+                string err = await Task.Run(() => NordVpn.EnsureServers(s, true));
+                if (err != null) Heal("NordVPN tunnel: " + err + ". " + (s.TunnelKillSwitch ? "Browsing is paused by the kill switch until a server is available." : "Browsing directly for now."));
+            }
             var st = await ProbeTunnelAsync();
+            // NordVPN failover: if this server is unreachable, try the next recommended one (then refresh the list once).
+            if (s.IsNord && st.State == "unreachable" && s.NordServers.Count > 0)
+            {
+                string failed = s.TunnelHost;
+                for (int i = 1; i < s.NordServers.Count && st.State == "unreachable"; i++) { Settings.NordIndex++; st = await ProbeTunnelAsync(); }
+                if (st.State == "unreachable" && await Task.Run(() => NordVpn.EnsureServers(s, true)) == null) st = await ProbeTunnelAsync();
+                if (st.Ok && s.TunnelHost != failed) Heal("NordVPN server " + failed + " stopped answering - switched to " + s.TunnelHost + ".");
+            }
             tunnelFailures = st.Ok ? 0 : tunnelFailures + 1;
-            Log.Info("Tunnel check: " + st.State + " - " + st.Detail);
+            Log.Info("Tunnel check (" + (s.TunnelLabel ?? "-") + "): " + st.State + " - " + st.Detail);
             bool changed = DecideTunnelRoute(st);
+            if (Env != null && s.TunnelHost != routedHost && Settings.TunnelOverride == null) changed = true; // engine must use the new server
             ShowTunnelStatus(st);
             if (changed && restartIfChanged && Env != null) await RestartEngineAsync("tunnel route changed");
         }
@@ -268,6 +284,12 @@ namespace Bastion
         async Task StartAsync()
         {
             // Check the tunnel BEFORE the engine starts, so the password is never sent over an intercepted connection.
+            if (Settings.Current.TunnelActive && Settings.Current.IsNord)
+            {
+                var s0 = Settings.Current;
+                string err = await Task.Run(() => NordVpn.EnsureServers(s0, false));
+                if (err != null) Heal("NordVPN tunnel: " + err + ".");
+            }
             if (Settings.Current.TunnelActive) await CheckTunnelAsync(false);
             else ShowTunnelStatus(null);
             StartTunnelMonitor();
@@ -291,6 +313,8 @@ namespace Bastion
             }
             if (tabs.Count == 0) await OpenTab(Settings.Current.HomePage, false);
             if (!Settings.Current.FirstRunDone) { Settings.Current.FirstRunDone = true; Settings.Current.Save(); }
+            await AnnounceUpdate();
+            UpdateBlocklistInBackground();
 
             RefreshAutocomplete();
             healthTimer = new Timer { Interval = 5000 };
@@ -301,6 +325,31 @@ namespace Bastion
         }
 
         bool relayDisabled, dohNoticeShown, addressEditing;
+        string routedHost;   // tunnel server the running engine was started with
+
+        // After a major or minor update, show what's new once; a patch update only gets a status-bar note.
+        async Task AnnounceUpdate()
+        {
+            var s = Settings.Current;
+            string kind = AppVersion.UpdateKind(s.LastVersion);
+            if (string.IsNullOrEmpty(s.LastVersion) && s.FirstRunDone && File.Exists(Paths.SessionFile)) kind = "major"; // upgraded from 1.x
+            if (s.LastVersion == Version) return;
+            s.LastVersion = Version; s.Save();
+            if (kind == "major" || kind == "minor")
+            {
+                Log.Info("Updated to " + Version + " (" + kind + " update).");
+                await OpenTab("bastion://whatsnew", false);
+            }
+            else if (kind == "patch") statusText.Text = "CSI Bastion was updated to " + Version + " (fixes and improvements).";
+        }
+
+        // The tracker list refreshes itself once a week, quietly, without blocking browsing.
+        async void UpdateBlocklistInBackground()
+        {
+            if (!Settings.Current.BlockTrackers || !Blocklist.NeedsUpdate) return;
+            try { Log.Info(await Task.Run(() => Blocklist.Update())); }
+            catch (Exception ex) { Log.Warn("Weekly blocklist update failed (will retry next start): " + ex.Message); }
+        }
 
         string CurrentArgs() { return Settings.Current.BuildBrowserArguments(safeMode, LocalProxy.Running ? LocalProxy.Port : 0); }
 
@@ -327,8 +376,10 @@ namespace Bastion
         {
             try
             {
-                await Task.Run(() => { int ttl; DohResolver.ResolveViaDoh("example.com", out ttl); });
-                Log.Info("Encrypted DNS provider reachable: " + DohResolver.Template);
+                var s = Settings.Current;
+                string used = await Task.Run(() => DohResolver.UseFirstWorkingProvider(s));
+                Log.Info("Encrypted DNS provider reachable: " + used + " (" + DohResolver.Template + ")");
+                if (used != s.DohProvider) Heal("Your encrypted DNS provider (" + s.DohProvider + ") is blocked on this network, so CSI Bastion is using " + used + " for this session.");
             }
             catch (Exception ex)
             {
@@ -371,6 +422,9 @@ namespace Bastion
                 {
                     var opts = new CoreWebView2EnvironmentOptions();
                     opts.AdditionalBrowserArguments = args;
+                    opts.AreBrowserExtensionsEnabled = true;   // for the bundled uBlock Origin Lite (advanced ad blocking)
+                    AdBlock.Reset();
+                    routedHost = Settings.Current.TunnelActive ? Settings.Current.TunnelHost : null;
                     Env = await CoreWebView2Environment.CreateAsync(null, Paths.Profile, opts);
                     Env.BrowserProcessExited += (s, e) => Log.Info("Engine process exited (" + e.BrowserProcessExitKind + ").");
                     Log.Info("Engine started: WebView2 " + Env.BrowserVersionString + " args: " + args);
@@ -633,6 +687,7 @@ namespace Bastion
                     case "diagnostics": ShowDiagnostics(tab); break;
                     case "history": tab.ShowInternal("bastion://history", "History", Pages.History(null)); break;
                     case "settings": tab.ShowInternal("", "New tab", Pages.NewTab(tab.IsPrivate, false), "bastion://newtab"); BeginInvoke((Action)ShowSettings); break;
+                    case "whatsnew": tab.ShowInternal("bastion://whatsnew", "What's new", Pages.WhatsNew(Version, ReadChangelog())); break;
                     default: tab.ShowInternal(url, "Not found", Pages.Message("Page not found", "CSI Bastion has no page called '" + page + "'.")); break;
                 }
                 return;
@@ -682,13 +737,14 @@ namespace Bastion
             engine["Engine"] = "Chromium via Microsoft Edge WebView2 " + (Env != null ? Env.BrowserVersionString : "not running");
             engine["WebView2 SDK"] = typeof(CoreWebView2Environment).Assembly.GetName().Version.ToString();
             engine["Hardening flags"] = CurrentArgs();
-            engine["Encrypted DNS"] = (LocalProxy.Running ? DohResolver.Mode : "off") + " via " + Settings.Current.DohTemplate() + " - " + DohResolver.Stats();
+            engine["Encrypted DNS"] = (LocalProxy.Running ? DohResolver.Mode : "off") + " via " + DohResolver.Template + (DohResolver.Template != Settings.Current.DohTemplate() ? " (fallback provider; " + Settings.Current.DohProvider + " is blocked here)" : "") + " - " + DohResolver.Stats();
+            engine["Advanced ad blocking"] = AdBlock.Status;
             engine["Private DNS relay"] = LocalProxy.Stats() + (relayDisabled ? " (disabled by self-healing: network blocks it)" : "");
             engine["Proxy"] = Settings.Current.Proxy.Length > 0 ? Settings.Current.Proxy : "none";
             var ts = Settings.Current;
             engine["Work-device guard"] = (ts.WorkDeviceGuard ? "on" : "off") + (ManagedDevice.Reason != null ? " - " + ManagedDevice.Reason : " - personal PC");
             engine["Encrypted tunnel"] = !ts.TunnelEnabled ? "off" : ts.GuardReason() != null ? "disabled by work-device guard - " + ts.GuardReason()
-                : ts.TunnelHost + ":" + ts.TunnelPort + " - " + TunnelMonitor.Describe(TunnelMonitor.Last) + (TunnelMonitor.Last != null ? " - " + TunnelMonitor.Last.Detail : "")
+                : (ts.IsNord ? "NordVPN " + (ts.TunnelHost ?? "(no server)") : ts.TunnelHost) + ":" + ts.TunnelPort + " - " + TunnelMonitor.Describe(TunnelMonitor.Last) + (TunnelMonitor.Last != null ? " - " + TunnelMonitor.Last.Detail : "")
                   + " - kill switch " + (ts.TunnelKillSwitch ? "on" : "off") + (Settings.TunnelOverride != null ? " - route: " + Settings.TunnelOverride : "");
             engine["Blocklist"] = Blocklist.Count.ToString("N0") + " domains, " + Blocklist.BlockedCount.ToString("N0") + " requests blocked";
             engine["Profile folder"] = Paths.Profile;
@@ -748,6 +804,19 @@ namespace Bastion
                     await RestartEngineAsync("settings reset");
                     break;
             }
+        }
+
+        // The changelog ships next to the program (CHANGELOG.md); falls back to a short note if it's missing.
+        static string ReadChangelog()
+        {
+            try
+            {
+                var p = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "CHANGELOG.md");
+                if (!File.Exists(p)) p = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Application.ExecutablePath)), "CHANGELOG.md");
+                if (File.Exists(p)) return File.ReadAllText(p);
+            }
+            catch { }
+            return "## " + Version + "\n\n- The full list of changes is in CHANGELOG.md.";
         }
 
         async Task RunSelfTestToFile()
@@ -989,6 +1058,12 @@ namespace Bastion
                 BeginInvoke((Action)(async () =>
                 {
                     Settings.TunnelOverride = null; tunnelFailures = 0;
+                    var ns = Settings.Current;
+                    if (ns.TunnelActive && ns.IsNord)
+                    {
+                        string err = await Task.Run(() => NordVpn.EnsureServers(ns, false));   // new country = new server list
+                        if (err != null) Heal("NordVPN tunnel: " + err + ".");
+                    }
                     await CheckTunnelAsync(false);       // verify a new tunnel before any traffic uses it
                     StartTunnelMonitor();
                     await RestartEngineAsync("settings changed");

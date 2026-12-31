@@ -7,3 +7,5 @@ dist/
 *.token
 .github-token*
 settings.json
+obj/
+vendor/

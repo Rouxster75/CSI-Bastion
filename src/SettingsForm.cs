@@ -11,7 +11,9 @@ namespace Bastion
         public Settings Result;
         ComboBox search, dohMode, dohProvider;
         TextBox home, proxy;
-        CheckBox httpsOnly, trackers, strictTp, webrtc, passwords, clearExit, gpu, restore, tunnelOn, killSwitch;
+        CheckBox httpsOnly, trackers, adblock, strictTp, webrtc, passwords, clearExit, gpu, restore, tunnelOn, killSwitch;
+        ComboBox provider, nordCountry;
+        Label credHint;
         TextBox tunnelServer, tunnelUser, tunnelPass;
         CheckBox guard;
         Label guardNote;
@@ -22,6 +24,7 @@ namespace Bastion
         {
             bool locked = guard.Checked && ManagedDevice.Reason != null;
             if (tunnelControls != null) foreach (var ctl in tunnelControls) ctl.Enabled = !locked;
+            UpdateProvider();
             if (guardNote != null)
             {
                 guardNote.ForeColor = locked ? Color.Firebrick : Color.DarkOrange;
@@ -29,6 +32,19 @@ namespace Bastion
                     ? "\u26D4 Work-device guard is on: " + ManagedDevice.Reason + ". The tunnel and encrypted DNS stay off on this PC."
                     : "\u26A0 This is a work device: " + ManagedDevice.Reason + ". Personal tunnels and encrypted DNS often break workplace IT policy - check your organisation's rules, or turn the work-device guard on.";
             }
+        }
+        bool IsNordSelected { get { return provider != null && provider.SelectedIndex == 1; } }
+
+        // Own server needs an address; NordVPN needs a country instead, and its *service* credentials.
+        void UpdateProvider()
+        {
+            if (provider == null || tunnelServer == null) return;
+            bool locked = guard.Checked && ManagedDevice.Reason != null;
+            tunnelServer.Enabled = !locked && !IsNordSelected;
+            nordCountry.Enabled = !locked && IsNordSelected;
+            credHint.Text = IsNordSelected
+                ? "NordVPN: use your service credentials from Nord Account > NordVPN > Advanced settings > Set up NordVPN manually - NOT your email and password. Unofficial use of NordVPN's HTTPS proxy servers (port 89); not endorsed by Nord Security."
+                : "The user name and password from your server setup (tools\\tunnel-server).";
         }
         Label tunnelResult;
         Settings original;
@@ -75,6 +91,7 @@ namespace Bastion
             dohProvider = Combo("Private DNS provider", Settings.DohProviders.Keys.ToArray(), true);
             Hint("Or type your own DoH address, e.g. https://dns.nextdns.io/yourid");
             trackers = Check("Block trackers, malicious ads and crypto-miners", "");
+            adblock = Check("Advanced ad blocking (uBlock Origin Lite)", "Blocks ads and trackers with EasyList, EasyPrivacy, uBlock filters and malware lists. Bundled with CSI Bastion; no data leaves your PC.");
             strictTp = Check("Strict tracking prevention", "Blocks most cross-site tracking. A few sites may need you to sign in again.");
             webrtc = Check("Prevent WebRTC from revealing my real IP address", "");
             passwords = Check("Offer to save passwords", "Off by default. A dedicated password manager is safer.");
@@ -83,19 +100,24 @@ namespace Bastion
             Heading("Network routing (advanced)");
             proxy = TextField("Proxy / tunnel", "Leave empty for normal use. Tor: socks5://127.0.0.1:9050   VPN or corporate proxy: http://host:port");
 
-            Heading("Encrypted tunnel (your own server)");
-            Hint("Sends all browsing through a TLS 1.3 tunnel to a server you run (Caddy + forwardproxy / NaiveProxy). Your local network only sees encrypted traffic to that server. See tools\\tunnel-server\\README.md.");
+            Heading("Encrypted tunnel");
+            Hint("Sends all browsing through one encrypted TLS tunnel - to a server you run (Caddy + forwardproxy, see tools\\tunnel-server\\README.md) or to NordVPN's HTTPS proxy servers. Your local network only sees encrypted traffic to that server.");
             string managed = ManagedDevice.Reason;
             guard = Check("Work-device guard", "When on, the tunnel and encrypted DNS are switched off on work-managed PCs (domain, Entra ID or MDM). Off by default.");
             if (managed != null)
             {
                 guardNote = new Label { ForeColor = Color.DarkOrange, Location = new Point(24, y), MaximumSize = new Size(560, 0), AutoSize = true,
                     Text = "\u26A0 This is a work device: " + managed + ". Personal tunnels and encrypted DNS often break workplace IT policy - check your organisation's rules, or turn the work-device guard on." };
-                body.Controls.Add(guardNote); y += 52;
+                body.Controls.Add(guardNote); y += guardNote.PreferredHeight + 10;
             }
             tunnelOn = Check("Use my encrypted tunnel", "");
+            provider = Combo("Tunnel provider", new[] { "My own server", "NordVPN (HTTPS proxy)" });
             tunnelServer = TextField("Tunnel server", "Your server's domain name, e.g. tunnel.example.com (port 443 unless you add :port)");
+            nordCountry = Combo("NordVPN country", NordVpn.Countries.Select(c => c[0]).ToArray());
+            Hint("CSI Bastion picks NordVPN's recommended (least busy) servers in that country and moves to the next one if a server stops answering.");
             tunnelUser = TextField("User name", "");
+            credHint = new Label { ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.75f), Location = new Point(40, y - 4), MaximumSize = new Size(540, 0), Size = new Size(540, 48) };
+            body.Controls.Add(credHint); y += 50;
             tunnelPass = TextField("Password", "Stored encrypted for your Windows account only. Leave blank to keep the saved password.");
             tunnelPass.UseSystemPasswordChar = true;
             killSwitch = Check("Kill switch: stop browsing if the tunnel is down", "Recommended. Nothing is ever sent outside the tunnel, even for a moment.");
@@ -103,17 +125,33 @@ namespace Bastion
             tunnelResult = new Label { Location = new Point(184, y + 6), MaximumSize = new Size(400, 0), AutoSize = true };
             test.Click += async delegate
             {
-                var p = Settings.ParseTunnel(tunnelServer.Text);
-                if (p.Item1 == null) { tunnelResult.ForeColor = Color.Firebrick; tunnelResult.Text = "Enter a valid server name first."; return; }
                 string pw = tunnelPass.Text.Length > 0 ? tunnelPass.Text : original.GetTunnelPassword(), user = tunnelUser.Text.Trim();
+                string host; int port;
                 test.Enabled = false; tunnelResult.ForeColor = Color.DimGray; tunnelResult.Text = "Testing...";
-                var st = await System.Threading.Tasks.Task.Run(() => TunnelMonitor.Probe(p.Item1, p.Item2, user, pw));
+                if (IsNordSelected)
+                {
+                    tunnelResult.Text = "Finding NordVPN servers...";
+                    string cc = NordVpn.Countries[Math.Max(0, nordCountry.SelectedIndex)][1];
+                    System.Collections.Generic.List<string> list = null; string err = null;
+                    await System.Threading.Tasks.Task.Run(() => { try { list = NordVpn.FetchServers(cc); } catch (Exception ex) { err = ex.Message; } });
+                    if (list == null || list.Count == 0) { test.Enabled = true; tunnelResult.ForeColor = Color.Firebrick; tunnelResult.Text = "\u2716 Couldn't get NordVPN's server list" + (err != null ? " (" + err + ")" : "") + "."; return; }
+                    host = list[0]; port = NordVpn.ProxyPort;
+                    tunnelResult.Text = "Testing " + host + "...";
+                }
+                else
+                {
+                    var p = Settings.ParseTunnel(tunnelServer.Text);
+                    if (p.Item1 == null) { test.Enabled = true; tunnelResult.ForeColor = Color.Firebrick; tunnelResult.Text = "Enter a valid server name first."; return; }
+                    host = p.Item1; port = p.Item2;
+                }
+                var st = await System.Threading.Tasks.Task.Run(() => TunnelMonitor.Probe(host, port, user, pw));
                 test.Enabled = true;
                 tunnelResult.ForeColor = st.Ok ? Color.SeaGreen : Color.Firebrick;
-                tunnelResult.Text = (st.Ok ? "\u2714 Works: " : "\u2716 ") + st.Detail;
+                tunnelResult.Text = (st.Ok ? "\u2714 Works: " : "\u2716 ") + (IsNordSelected ? host + ": " : "") + st.Detail;
             };
             body.Controls.Add(test); body.Controls.Add(tunnelResult); y += 44;
-            tunnelControls = new Control[] { tunnelOn, tunnelServer, tunnelUser, tunnelPass, killSwitch, test };
+            tunnelControls = new Control[] { tunnelOn, provider, tunnelServer, nordCountry, tunnelUser, tunnelPass, killSwitch, test };
+            provider.SelectedIndexChanged += delegate { UpdateProvider(); };
             guard.CheckedChanged += delegate { UpdateGuard(); };
 
             Heading("Stability");
@@ -127,6 +165,10 @@ namespace Bastion
             p.TunnelEnabled = tunnelOn.Checked; p.TunnelServer = tunnelServer.Text; p.TunnelUser = tunnelUser.Text;
             p.TunnelPasswordProtected = original.TunnelPasswordProtected; p.TunnelKillSwitch = killSwitch.Checked;
             p.WorkDeviceGuard = guard.Checked;
+            p.TunnelProvider = IsNordSelected ? "nordvpn" : "own";
+            p.NordCountry = NordVpn.Countries[Math.Max(0, nordCountry.SelectedIndex)][1];
+            p.NordServers = original.NordServers; p.NordServersCountry = original.NordServersCountry; p.NordServersFetched = original.NordServersFetched;
+            p.LastVersion = original.LastVersion;
             return p;
         }
 
@@ -149,6 +191,7 @@ namespace Bastion
             dohMode.SelectedItem = s.DohMode;
             dohProvider.Text = s.DohProvider;
             trackers.Checked = s.BlockTrackers;
+            adblock.Checked = s.AdvancedAdBlocking;
             strictTp.Checked = s.StrictTrackingPrevention;
             webrtc.Checked = s.BlockWebRtcLeaks;
             passwords.Checked = s.SavePasswords;
@@ -162,6 +205,9 @@ namespace Bastion
             tunnelPass.Text = "";
             killSwitch.Checked = s.TunnelKillSwitch;
             guard.Checked = s.WorkDeviceGuard;
+            provider.SelectedIndex = s.IsNord ? 1 : 0;
+            int ci = Array.FindIndex(NordVpn.Countries, c => c[1] == (s.NordCountry ?? ""));
+            nordCountry.SelectedIndex = ci < 0 ? 0 : ci;
             UpdateGuard();
             Result = s;
         }
@@ -179,17 +225,21 @@ namespace Bastion
                     FirstRunDone = true, GpuCrashCount = original.GpuCrashCount,
                     TunnelEnabled = tunnelOn.Checked, TunnelServer = tunnelServer.Text.Trim(), TunnelUser = tunnelUser.Text.Trim(),
                     TunnelPasswordProtected = original.TunnelPasswordProtected, TunnelKillSwitch = killSwitch.Checked,
-                    WorkDeviceGuard = guard.Checked
+                    WorkDeviceGuard = guard.Checked,
+                    TunnelProvider = IsNordSelected ? "nordvpn" : "own",
+                    NordCountry = NordVpn.Countries[Math.Max(0, nordCountry.SelectedIndex)][1],
+                    NordServers = original.NordServers, NordServersCountry = original.NordServersCountry, NordServersFetched = original.NordServersFetched,
+                    AdvancedAdBlocking = adblock.Checked, LastVersion = original.LastVersion
                 };
                 if (tunnelPass.Text.Length > 0) r.SetTunnelPassword(tunnelPass.Text);
-                if (r.TunnelEnabled && Settings.ParseTunnel(r.TunnelServer).Item1 == null)
+                if (r.TunnelEnabled && !r.IsNord && Settings.ParseTunnel(r.TunnelServer).Item1 == null)
                 {
                     MessageBox.Show(this, "Enter your tunnel server as a domain name, e.g. tunnel.example.com", "Check settings");
                     e.Cancel = true; return;
                 }
                 if (r.TunnelEnabled && (r.TunnelUser.Length == 0 || r.GetTunnelPassword().Length == 0))
                 {
-                    MessageBox.Show(this, "The tunnel needs the user name and password from your server setup.", "Check settings");
+                    MessageBox.Show(this, r.IsNord ? "NordVPN needs your service credentials (Nord Account > NordVPN > Advanced settings > Set up NordVPN manually)." : "The tunnel needs the user name and password from your server setup.", "Check settings");
                     e.Cancel = true; return;
                 }
                 if (r.DohProvider.Length > 0 && !Settings.DohProviders.ContainsKey(r.DohProvider) && !r.DohProvider.StartsWith("https://"))

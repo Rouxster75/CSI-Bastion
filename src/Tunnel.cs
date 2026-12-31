@@ -1,6 +1,7 @@
 // CSI Bastion - encrypted tunnel support: managed-device guard and tunnel health monitor.
 // The tunnel itself is Chromium's native HTTPS proxy (TLS 1.3 to a server you control, e.g. Caddy + forwardproxy).
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Security;
@@ -45,6 +46,123 @@ namespace Bastion
         }
     }
 
+    // NordVPN as a tunnel provider. NordVPN's browser extensions use encrypted HTTPS proxies (HTTP CONNECT inside TLS) on
+    // port 89 at *.proxy.nordvpn.com - the same protocol as CSI Bastion's own tunnel. CSI Bastion only looks up the
+    // recommended servers in NordVPN's public server list; you sign in with your NordVPN *service credentials*
+    // (Nord Account > NordVPN > Advanced settings > Set up NordVPN manually), never your email login.
+    // Unofficial: not endorsed by Nord Security, and it can stop working if NordVPN changes its service.
+    public static class NordVpn
+    {
+        public const int ProxyPort = 89;
+        public const int MaxServers = 5;
+        const string Api = "https://api.nordvpn.com/v1/servers";
+
+        // Country picker (ISO codes; NordVPN's numeric country ids are looked up at run time).
+        public static readonly string[][] Countries =
+        {
+            new[] { "Automatic (best available)", "" },
+            new[] { "Australia", "AU" }, new[] { "Austria", "AT" }, new[] { "Belgium", "BE" }, new[] { "Brazil", "BR" },
+            new[] { "Canada", "CA" }, new[] { "Denmark", "DK" }, new[] { "Finland", "FI" }, new[] { "France", "FR" },
+            new[] { "Germany", "DE" }, new[] { "Ireland", "IE" }, new[] { "Italy", "IT" }, new[] { "Japan", "JP" },
+            new[] { "Netherlands", "NL" }, new[] { "New Zealand", "NZ" }, new[] { "Norway", "NO" }, new[] { "Poland", "PL" },
+            new[] { "Singapore", "SG" }, new[] { "South Africa", "ZA" }, new[] { "Spain", "ES" }, new[] { "Sweden", "SE" },
+            new[] { "Switzerland", "CH" }, new[] { "United Kingdom", "GB" }, new[] { "United States", "US" },
+        };
+
+        public static bool IsValidProxyHost(string h)
+        {
+            return h != null && System.Text.RegularExpressions.Regex.IsMatch(h, @"^[a-z0-9][a-z0-9\-]{0,62}\.proxy\.nordvpn\.com$");
+        }
+
+        // Makes sure the settings hold a fresh list of NordVPN proxy servers. Keeps the cached list if the lookup fails.
+        // Returns an error message, or null when the list is usable.
+        public static string EnsureServers(Settings s, bool force)
+        {
+            if (!s.IsNord) return null;
+            bool fresh = s.NordServers.Count > 0 && s.NordServersCountry == s.NordCountry && (DateTime.Now - s.NordServersFetched).TotalHours < 24;
+            if (fresh && !force) return null;
+            try
+            {
+                var list = FetchServers(s.NordCountry);
+                if (list.Count == 0) throw new InvalidDataException("NordVPN returned no HTTPS proxy servers" + (s.NordCountry.Length > 0 ? " for " + s.NordCountry : ""));
+                s.NordServers = list; s.NordServersCountry = s.NordCountry; s.NordServersFetched = DateTime.Now;
+                Settings.NordIndex = 0;
+                s.Save();
+                Log.Info("NordVPN servers (" + (s.NordCountry.Length > 0 ? s.NordCountry : "automatic") + "): " + string.Join(", ", list));
+                return null;
+            }
+            catch (Exception ex)
+            {
+                string msg = "couldn't get NordVPN's server list (" + ex.Message + ")";
+                Log.Warn(msg + (s.NordServers.Count > 0 ? " - using the saved list" : ""));
+                return s.NordServers.Count > 0 && s.NordServersCountry == s.NordCountry ? null : msg;
+            }
+        }
+
+        // Recommended (lowest-load) servers that offer the HTTPS proxy, best first.
+        public static List<string> FetchServers(string countryCode)
+        {
+            string filter = "filters[servers_technologies][identifier]=proxy_ssl&filters[servers_groups][identifier]=legacy_standard";
+            if (!string.IsNullOrEmpty(countryCode)) filter += "&filters[country_id]=" + CountryId(countryCode);
+            var hosts = ProxyHosts(Get(Api + "/recommendations?" + filter + "&limit=10"));
+            if (hosts.Count == 0) hosts = ProxyHosts(Get(Api + "?" + filter + "&limit=300"));   // fallback: full list, sorted by load
+            return hosts.Take(MaxServers).ToList();
+        }
+
+        static int CountryId(string code)
+        {
+            var countries = Get(Api + "/countries") as object[];
+            if (countries != null)
+                foreach (var c in countries)
+                    if (string.Equals(Json.Str(c, "code"), code, StringComparison.OrdinalIgnoreCase))
+                        return Convert.ToInt32(Json.Get(c, "id"));
+            throw new InvalidDataException("NordVPN has no servers listed for country '" + code + "'");
+        }
+
+        // Reads each server's proxy_ssl technology and its proxy_hostname metadata.
+        public static List<string> ProxyHosts(object payload)
+        {
+            var found = new List<Tuple<int, string>>();
+            var servers = payload as object[];
+            if (servers == null) return new List<string>();
+            foreach (var srv in servers)
+            {
+                string status = Json.Str(srv, "status");
+                if (status != null && !status.Equals("online", StringComparison.OrdinalIgnoreCase)) continue;
+                int load; int.TryParse(Json.Str(srv, "load") ?? "100", out load);
+                var techs = Json.Get(srv, "technologies") as object[];
+                if (techs == null) continue;
+                foreach (var t in techs)
+                {
+                    if (Json.Str(t, "identifier") != "proxy_ssl") continue;
+                    string ts = Json.Str(t, "pivot", "status");
+                    if (ts != null && !ts.Equals("online", StringComparison.OrdinalIgnoreCase)) continue;
+                    var meta = Json.Get(t, "metadata") as object[];
+                    if (meta == null) continue;
+                    foreach (var m in meta)
+                    {
+                        string host = (Json.Str(m, "value") ?? "").Trim().ToLowerInvariant();
+                        if (Json.Str(m, "name") == "proxy_hostname" && IsValidProxyHost(host)) found.Add(Tuple.Create(load, host));
+                    }
+                }
+            }
+            return found.OrderBy(x => x.Item1).Select(x => x.Item2).Distinct().ToList();
+        }
+
+        static object Get(string url)
+        {
+            System.Net.ServicePointManager.SecurityProtocol = (System.Net.SecurityProtocolType)12288 | System.Net.SecurityProtocolType.Tls12;
+            var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+            req.Accept = "application/json";
+            req.UserAgent = "CSI-Bastion";
+            req.Timeout = 15000; req.ReadWriteTimeout = 15000;
+            req.AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate;
+            using (var resp = req.GetResponse())
+            using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                return Json.Serializer().DeserializeObject(r.ReadToEnd());
+        }
+    }
+
     public class TunnelStatus
     {
         public string State = "unknown";   // connected, auth-failed, unreachable, intercepted, cert-invalid, misconfigured
@@ -70,7 +188,7 @@ namespace Bastion
         public static TunnelStatus Probe(string host, int port, string user, string password)
         {
             var st = new TunnelStatus();
-            if (string.IsNullOrEmpty(host)) { st.State = "misconfigured"; st.Detail = "no tunnel server set"; return Last = st; }
+            if (string.IsNullOrEmpty(host)) { st.State = "misconfigured"; st.Detail = Settings.Current != null && Settings.Current.IsNord ? "no NordVPN server available yet (server list not loaded)" : "no tunnel server set"; return Last = st; }
             var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
@@ -88,7 +206,9 @@ namespace Bastion
                         st.Issuer = cert.Issuer;
                         st.CertExpires = cert.NotAfter;
                         if (errors != SslPolicyErrors.None) { st.State = "cert-invalid"; st.Detail = "the server's certificate is not valid (" + errors + ")"; return Last = st; }
-                        if (!PublicCAs.Any(ca => cert.Issuer.IndexOf(ca, StringComparison.OrdinalIgnoreCase) >= 0))
+                        // Genuine public certificates are either from a well-known CA or carry Certificate Transparency proofs
+                        // (SCTs). TLS-inspection products issue certificates that have neither.
+                        if (!PublicCAs.Any(ca => cert.Issuer.IndexOf(ca, StringComparison.OrdinalIgnoreCase) >= 0) && !HasCtProof(cert))
                         {
                             st.State = "intercepted";
                             st.Detail = "the certificate came from '" + cert.GetNameInfo(X509NameType.SimpleName, true) + "', not a public authority - this network is intercepting the connection";
@@ -116,6 +236,13 @@ namespace Bastion
             return Last = st;
         }
 
+        // Embedded Signed Certificate Timestamp list (RFC 6962), present in publicly logged certificates.
+        static bool HasCtProof(X509Certificate2 cert)
+        {
+            try { return cert.Extensions.Cast<X509Extension>().Any(x => x.Oid != null && x.Oid.Value == "1.3.6.1.4.1.11129.2.4.2"); }
+            catch { return false; }
+        }
+
         static string ReadStatusLine(Stream s)
         {
             var sb = new StringBuilder();
@@ -141,6 +268,7 @@ namespace Bastion
                 case "unreachable": return "server unreachable";
                 case "intercepted": return "blocked: network is intercepting it";
                 case "cert-invalid": return "blocked: invalid server certificate";
+                case "misconfigured": return "no server";
                 default: return st.State;
             }
         }

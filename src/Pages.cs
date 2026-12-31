@@ -40,6 +40,34 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
                    "</style>" + Script() + "</head><body><div class='wrap'>" + body + "</div></body></html>";
         }
 
+        // ------------------------------------------------------------------ What's new (renders CHANGELOG.md: "## version", "### heading", "- item")
+        public static string WhatsNew(string version, string changelog)
+        {
+            var sb = new StringBuilder();
+            sb.Append("<h1>What's new in CSI Bastion</h1><p class='mute'>You're running version " + H(version) +
+                      ". Versions are MAJOR.MINOR.PATCH: a major update brings big new features, a minor update adds improvements, a patch fixes problems.</p>");
+            bool inCard = false, inList = false; int shown = 0;
+            foreach (var raw in (changelog ?? "").Replace("\r", "").Split('\n'))
+            {
+                string line = raw.TrimEnd();
+                if (line.StartsWith("## "))
+                {
+                    if (shown >= 4) break;                         // the latest few releases are enough here
+                    if (inList) { sb.Append("</ul>"); inList = false; }
+                    if (inCard) sb.Append("</div>");
+                    sb.Append("<div class='card'><h2>" + H(line.Substring(3)) + "</h2>"); inCard = true; shown++;
+                }
+                else if (!inCard) continue;                        // skip the file's title and intro
+                else if (line.StartsWith("### ")) { if (inList) { sb.Append("</ul>"); inList = false; } sb.Append("<p><b>" + H(line.Substring(4)) + "</b></p>"); }
+                else if (line.StartsWith("- ")) { if (!inList) { sb.Append("<ul>"); inList = true; } sb.Append("<li>" + H(line.Substring(2)).Replace("**", "") + "</li>"); }
+                else if (line.Trim().Length > 0) { if (inList) { sb.Append("</ul>"); inList = false; } sb.Append("<p>" + H(line) + "</p>"); }
+            }
+            if (inList) sb.Append("</ul>");
+            if (inCard) sb.Append("</div>");
+            sb.Append("<p><button onclick=\"send('home')\">Start browsing</button><button class='ghost' onclick=\"send('open:diagnostics')\">Run a security check-up</button></p>");
+            return Page("What's new", sb.ToString());
+        }
+
         // ------------------------------------------------------------------ New tab
         public static string NewTab(bool isPrivate, bool firstRun)
         {
@@ -74,6 +102,10 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
             else dns = Pill("ok", (DohResolver.Mode == "secure" ? "Strict" : "On") + " &middot; " + H(s.DohProvider));
             sb.Append(Row("Private DNS", dns));
             sb.Append(Row("Tracker blocking", s.BlockTrackers ? Pill("ok", "On") + " <span class='mute'>" + Blocklist.BlockedCount.ToString("N0") + " blocked this session</span>" : Pill("warn", "Off")));
+            sb.Append(Row("Ad blocking", isPrivate && s.AdvancedAdBlocking ? Pill("ok", "Blocklist + tracking prevention") + " <span class='mute'>uBlock Origin Lite runs in normal tabs only - private tabs keep nothing on disk</span>"
+                : !s.AdvancedAdBlocking ? Pill("warn", "Basic only") + " <span class='mute'>advanced ad blocking is off in settings</span>"
+                : AdBlock.Status.StartsWith("active") ? Pill("ok", "uBlock Origin Lite") + " <span class='mute'>EasyList, EasyPrivacy, malware lists</span>"
+                : Pill("warn", "Basic only") + " <span class='mute'>" + H(AdBlock.Status) + "</span>"));
             string route;
             if (s.TunnelEnabled && s.GuardReason() != null) route = Pill("warn", "Tunnel off") + " <span class='mute'>work-device guard - " + H(s.GuardReason()) + "</span>";
             else if (s.TunnelActive)
@@ -81,7 +113,7 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
                 var ts = TunnelMonitor.Last;
                 route = Settings.TunnelOverride == "block" ? Pill("bad", "Tunnel down - browsing paused (kill switch)")
                       : Settings.TunnelOverride == "direct" ? Pill("warn", "Tunnel down - temporarily direct")
-                      : ts != null && ts.Ok ? Pill("ok", "Encrypted tunnel to " + H(s.TunnelHost)) + " <span class='mute'>" + ts.LatencyMs + " ms</span>"
+                      : ts != null && ts.Ok ? Pill("ok", "Encrypted tunnel to " + H(s.TunnelLabel)) + " <span class='mute'>" + ts.LatencyMs + " ms</span>"
                       : Pill("warn", "Tunnel " + H(TunnelMonitor.Describe(ts)));
             }
             else route = s.Proxy.Length > 0 ? Pill("ok", "Through " + H(s.Proxy)) : "<span class='mute'>Direct (normal)</span>";

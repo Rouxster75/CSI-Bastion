@@ -6,7 +6,19 @@ A full desktop web browser with hardened security, encrypted DNS and self-healin
 
 Double-click `bin\CSI-Bastion.exe`. That's all you need to do: the secure defaults are already on.
 
-To rebuild from source, run `.\build.ps1`. It uses the C# compiler that ships with Windows, so no SDK is needed.
+To rebuild from source, run `.\build.ps1`. It uses the C# compiler that ships with Windows, so no SDK is needed. The first build downloads uBlock Origin Lite and checks its SHA-256 (see `tools\get-ubol.ps1`).
+
+## Versions
+
+CSI Bastion uses **MAJOR.MINOR.PATCH** version numbers, kept in the `VERSION` file. The current version is 2.0.0.
+
+| Update | When | Example | Command |
+|---|---|---|---|
+| Major | Big new features or changed default behaviour | 2.3.1 → 3.0.0 | `.\build.ps1 -Bump major` |
+| Minor | New features and improvements | 2.3.1 → 2.4.0 | `.\build.ps1 -Bump minor` |
+| Patch | Fixes only | 2.3.1 → 2.3.2 | `.\build.ps1 -Bump patch` |
+
+`-Bump` updates `VERSION`, stamps the version into `CSI-Bastion.exe` and adds a section to [CHANGELOG.md](CHANGELOG.md) for you to fill in. Add `-Package` to create `dist\CSI-Bastion-<version>-win-x64.zip`. After a major or minor update, the browser shows **What's new** once. You can open it again under Menu → What's new.
 
 ## What protects you (on by default)
 
@@ -16,15 +28,21 @@ To rebuild from source, run `.\build.ps1`. It uses the C# compiler that ships wi
 | Post-quantum TLS | Uses Chromium's TLS 1.3 with hybrid X25519 + ML-KEM-768 key exchange wherever the site supports it. |
 | Strict certificates | Refuses expired, forged or self-signed certificates. You can't click through the warning. |
 | TLS inspection detection | Spots security products or corporate proxies that decrypt your traffic, using Certificate Transparency checks, and tells you. |
-| Private DNS relay | Resolves every hostname with DNS-over-HTTPS (Cloudflare, Quad9, Google, Mullvad or your own provider) through a local relay bound to 127.0.0.1. |
-| Tracker blocking | Built-in list plus an optional ~80k-domain list from GitHub (StevenBlack/hosts), on top of strict tracking prevention. |
+| Private DNS relay | Resolves every hostname with DNS-over-HTTPS (Cloudflare, Quad9, Google, Mullvad or your own provider) through a local relay bound to 127.0.0.1. If your chosen built-in provider is blocked, it tries the others. |
+| Tracker blocking | Built-in list plus the StevenBlack/hosts list and EasyPrivacy's whole-domain rules, refreshed weekly, on top of strict tracking prevention. |
+| Advanced ad blocking | Bundled uBlock Origin Lite (EasyList, EasyPrivacy, uBlock filters, Peter Lowe's list, malware lists). It runs in normal tabs. Private tabs use the blocklist and tracking prevention, because the engine doesn't run extensions in InPrivate mode. |
 | WebRTC leak protection | Your local and public IP addresses are never exposed. |
 | Site isolation and sandbox | Each site runs in its own sandboxed process. Native objects are never exposed to web pages. SmartScreen is on. |
 | Private tabs | Press Ctrl+Shift+N. Private tabs keep no history, cookies or form data. |
 
 ## Encrypted tunnel (personal devices)
 
-You can send all browsing through a TLS 1.3 tunnel to a server you own (Caddy + forwardproxy, with automatic Let's Encrypt certificates). The tunnel comes with:
+You can send all browsing through one encrypted TLS tunnel. Choose the provider under **Settings → Encrypted tunnel**:
+
+- **My own server:** Caddy + forwardproxy, with automatic Let's Encrypt certificates. See [tools/tunnel-server/README.md](tools/tunnel-server/README.md).
+- **NordVPN (HTTPS proxy):** choose a country and enter your NordVPN **service credentials**, found in Nord Account → NordVPN → Advanced settings → Set up NordVPN manually. These are not your email and password. CSI Bastion looks up NordVPN's recommended servers at `*.proxy.nordvpn.com` on port 89, the same encrypted HTTPS proxies that NordVPN's browser extensions use. If a server stops answering, it switches to the next one. This is unofficial: it isn't endorsed by Nord Security and could stop working if NordVPN changes its service. It protects the browser only. For the whole PC, use the NordVPN app.
+
+Both providers come with:
 
 - a kill switch (on by default)
 - a certificate and interception check before the password is ever sent
@@ -32,7 +50,7 @@ You can send all browsing through a TLS 1.3 tunnel to a server you own (Caddy + 
 - no DNS leaks
 - a password stored encrypted with Windows DPAPI
 
-Server setup and a full test plan are in [tools/tunnel-server/README.md](tools/tunnel-server/README.md).
+Server setup and a full test plan are in [tools/tunnel-server/README.md](tools/tunnel-server/README.md). The same tests (kill switch, exit address, DNS leak) apply to NordVPN.
 
 ## Work-device guard (off by default)
 
@@ -97,3 +115,4 @@ Settings, the browser profile and logs are kept in `%LOCALAPPDATA%\BastionBrowse
 - Settings, profile, history and logs: `%LOCALAPPDATA%\BastionBrowser\`
 - Source: `src\`
 - Microsoft WebView2 SDK 1.0.4402.50 (signed by Microsoft): `lib\`
+- Version history: [CHANGELOG.md](CHANGELOG.md). Third-party licences: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)

@@ -135,6 +135,27 @@ namespace Bastion
                 }
                 else add("Tracker blocking", "WARN", "turned off in settings");
 
+                // 5b. Advanced ad blocking: an EasyList rule that matches a URL *path* on any site (/js/flyad.js). Neither the
+                // domain blocklist nor tracking prevention can block example.com, so a block here proves uBlock Origin Lite works.
+                if (s0.AdvancedAdBlocking)
+                {
+                    // Tested in a normal tab: the engine doesn't run extensions in InPrivate tabs, which instead rely on the
+                    // domain blocklist and strict tracking prevention (tested above).
+                    var nt = new BrowserTab(parent, false, new HashSet<string>()) { NoHistory = true };
+                    string ad = null;
+                    try
+                    {
+                        await nt.InitAsync(form.Env);
+                        await Nav(nt, "https://example.com/", 20000);
+                        ad = await Eval(nt, "fetch('https://example.com/js/flyad.js?t='+Date.now(),{mode:'no-cors',cache:'no-store'}).then(function(){return 'loaded'},function(){return 'blocked'})");
+                    }
+                    finally { nt.Dispose(); }
+                    add("Advanced ad blocking", ad == "blocked" ? "PASS" : "FAIL", ad == "blocked"
+                        ? "uBlock Origin Lite " + (AdBlock.BundledVersion ?? "") + " blocked an EasyList-filtered ad script (EasyList, EasyPrivacy, uBlock filters, malware lists). Private tabs use the domain blocklist and tracking prevention."
+                        : "an EasyList-filtered ad script was not blocked (" + (ad ?? "no result") + "); extension status: " + AdBlock.Status);
+                }
+                else add("Advanced ad blocking", "WARN", "turned off in settings");
+
                 // 6. WebRTC IP leak
                 string cands = await Eval(tab, "new Promise(function(res){try{var ips=[];var pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});pc.createDataChannel('x');pc.onicecandidate=function(e){if(!e.candidate){res(ips.join('\\n'));return;}ips.push(e.candidate.candidate)};pc.createOffer().then(function(o){return pc.setLocalDescription(o)});setTimeout(function(){res(ips.join('\\n'))},4000);}catch(e){res('error')}})");
                 var leaked = Regex.Matches(cands ?? "", @"\b((?:\d{1,3}\.){3}\d{1,3})\b \d+ typ (host|srflx)").Cast<Match>().Select(m => m.Groups[1].Value + " (" + m.Groups[2].Value + ")").Distinct().ToList();

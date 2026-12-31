@@ -33,6 +33,23 @@ namespace Bastion
         }
     }
 
+    // ------------------------------------------------------------------ Version (MAJOR.MINOR.PATCH, set by build.ps1 from the VERSION file)
+    public static class AppVersion
+    {
+        public static readonly Version Value = typeof(AppVersion).Assembly.GetName().Version;
+        public static string Text { get { return Value.Major + "." + Value.Minor + "." + Value.Build; } }
+
+        // "major", "minor", "patch" or null (same version / downgrade / unknown) compared with an earlier version.
+        public static string UpdateKind(string previous)
+        {
+            Version p;
+            if (string.IsNullOrEmpty(previous) || !Version.TryParse(previous, out p)) return null;
+            if (Value.Major != p.Major) return Value.Major > p.Major ? "major" : null;
+            if (Value.Minor != p.Minor) return Value.Minor > p.Minor ? "minor" : null;
+            return Value.Build > p.Build ? "patch" : null;
+        }
+    }
+
     // ------------------------------------------------------------------ JSON helpers
     public static class Json
     {
@@ -113,6 +130,20 @@ namespace Bastion
         public bool TunnelKillSwitch { get; set; }        // block browsing if the tunnel is down (never leak direct)
         // Work-device guard (default OFF): when on, the tunnel and encrypted DNS are disabled on work-managed PCs.
         public bool WorkDeviceGuard { get; set; }
+        // Tunnel provider: "own" = your own server (TunnelServer), "nordvpn" = NordVPN's HTTPS proxy servers (port 89).
+        public string TunnelProvider { get; set; }
+        public string NordCountry { get; set; }            // ISO country code, "" = automatic (NordVPN picks the best)
+        public List<string> NordServers { get; set; }      // cached *.proxy.nordvpn.com servers, best first
+        public string NordServersCountry { get; set; }     // country the cache was fetched for
+        public DateTime NordServersFetched { get; set; }
+        // Advanced ad blocking with the bundled uBlock Origin Lite extension (EasyList, EasyPrivacy, uBlock filters...).
+        public bool AdvancedAdBlocking { get; set; }
+        // Last version that ran, to show "What's new" after a major or minor update.
+        public string LastVersion { get; set; }
+
+        public bool IsNord { get { return TunnelProvider == "nordvpn"; } }
+        // Runtime only: which cached NordVPN server is in use (moves on when one is unreachable).
+        public static int NordIndex;
 
         // Why protections are held back on this PC, or null. Only applies when the guard is switched on.
         public string GuardReason() { return WorkDeviceGuard ? ManagedDevice.Reason : null; }
@@ -137,10 +168,20 @@ namespace Bastion
 
         static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Bastion.Tunnel.v1");
 
-        public string TunnelHost { get { return ParseTunnel(TunnelServer).Item1; } }
-        public int TunnelPort { get { return ParseTunnel(TunnelServer).Item2; } }
+        public string TunnelHost
+        {
+            get
+            {
+                if (!IsNord) return ParseTunnel(TunnelServer).Item1;
+                var list = NordServers;
+                return list == null || list.Count == 0 ? null : list[((NordIndex % list.Count) + list.Count) % list.Count];
+            }
+        }
+        public int TunnelPort { get { return IsNord ? NordVpn.ProxyPort : ParseTunnel(TunnelServer).Item2; } }
         // Tunnel runs if configured, unless the work-device guard is on and this is a managed PC.
-        public bool TunnelActive { get { return TunnelEnabled && TunnelHost != null && GuardReason() == null; } }
+        // A NordVPN tunnel counts as active even before a server is known, so the kill switch holds instead of leaking.
+        public bool TunnelActive { get { return TunnelEnabled && (IsNord || TunnelHost != null) && GuardReason() == null; } }
+        public string TunnelLabel { get { return IsNord ? "NordVPN" + (TunnelHost != null ? " (" + TunnelHost + ")" : "") : TunnelHost; } }
         // Runtime only (never saved): null = normal, "block" = kill switch engaged, "direct" = temporary direct fallback.
         public static string TunnelOverride;
 
@@ -178,6 +219,12 @@ namespace Bastion
                 TunnelPasswordProtected = "",
                 TunnelKillSwitch = true,
                 WorkDeviceGuard = false,
+                TunnelProvider = "own",
+                NordCountry = "",
+                NordServers = new List<string>(),
+                NordServersCountry = "",
+                AdvancedAdBlocking = true,
+                LastVersion = "",
             };
         }
 
@@ -186,6 +233,8 @@ namespace Bastion
         public static Settings Load()
         {
             var s = Json.Load<Settings>(Paths.SettingsFile, null) ?? Defaults();
+            // Settings saved by 1.x have no LastVersion: switch on features that are on by default since 2.0.
+            if (string.IsNullOrEmpty(s.LastVersion)) s.AdvancedAdBlocking = true;
             s.Validate();
             Current = s;
             return s;
@@ -202,7 +251,13 @@ namespace Bastion
             if (TunnelServer == null) TunnelServer = "";
             if (TunnelUser == null) TunnelUser = "";
             if (TunnelPasswordProtected == null) TunnelPasswordProtected = "";
-            if (TunnelEnabled && TunnelHost == null) { Log.Warn("Tunnel server address is invalid; tunnel disabled."); TunnelEnabled = false; }
+            if (TunnelProvider != "own" && TunnelProvider != "nordvpn") TunnelProvider = "own";
+            if (NordCountry == null || !Regex.IsMatch(NordCountry, "^([A-Za-z]{2})?$")) NordCountry = "";
+            NordCountry = NordCountry.ToUpperInvariant();
+            if (NordServersCountry == null) NordServersCountry = "";
+            NordServers = (NordServers ?? new List<string>()).Where(NordVpn.IsValidProxyHost).Distinct().Take(NordVpn.MaxServers).ToList();
+            if (LastVersion == null) LastVersion = "";
+            if (TunnelEnabled && !IsNord && TunnelHost == null) { Log.Warn("Tunnel server address is invalid; tunnel disabled."); TunnelEnabled = false; }
             if (Proxy == null) Proxy = "";
             Proxy = Proxy.Trim();
             if (Proxy.Length > 0 && !Regex.IsMatch(Proxy, @"^(socks5|socks4|http|https)://[\w\.\-]+:\d+$", RegexOptions.IgnoreCase))
@@ -251,9 +306,9 @@ namespace Bastion
             args.Add("--site-per-process");          // every site in its own sandboxed process (Spectre defence)
             args.Add("--no-pings");                  // no hyperlink-auditing beacons
             if (BlockWebRtcLeaks) args.Add("--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
-            if (TunnelActive && TunnelOverride == "block")
+            if (TunnelActive && (TunnelOverride == "block" || TunnelHost == null))
             {
-                // Kill switch: the tunnel is unsafe or down, so all traffic is sent to a dead end instead of leaking out directly.
+                // Kill switch: the tunnel is unsafe, down or has no server yet, so all traffic goes to a dead end instead of leaking out directly.
                 args.Add("--proxy-server=https://127.0.0.1:9");
                 args.Add("--host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1\"");
             }
@@ -391,21 +446,50 @@ namespace Bastion
             }
         }
 
-        // Downloads the community-maintained StevenBlack hosts list (GitHub) - ads + malware.
+        // The list refreshes itself in the background once a week.
+        public static bool NeedsUpdate
+        {
+            get { try { return !File.Exists(Paths.BlocklistFile) || File.GetLastWriteTime(Paths.BlocklistFile) < DateTime.Now.AddDays(-7); } catch { return false; } }
+        }
+
+        // Downloads the community-maintained StevenBlack hosts list (GitHub, ads + malware) and adds the whole-domain
+        // rules of EasyPrivacy (tracking). If EasyPrivacy can't be fetched, the hosts list alone is used.
         public static string Update()
         {
-            const string url = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
+            const string hostsUrl = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
+            const string easyPrivacyUrl = "https://easylist.to/easylist/easyprivacy.txt";
             ServicePointManager.SecurityProtocol = (SecurityProtocolType)12288 | SecurityProtocolType.Tls12; // TLS 1.3 | 1.2
             using (var wc = new WebClient())
             {
-                wc.Headers.Add("User-Agent", "BastionBrowser");
-                string text = wc.DownloadString(url);
+                wc.Headers.Add("User-Agent", "CSI-Bastion");
+                string text = wc.DownloadString(hostsUrl);
                 int n = text.Split('\n').Count(l => ParseLine(l) != null);
                 if (n < 1000) throw new InvalidDataException("Downloaded list looks wrong (" + n + " entries); kept the old list.");
+                string note = "";
+                try
+                {
+                    wc.Headers["User-Agent"] = "CSI-Bastion";
+                    var extra = EasyListDomains(wc.DownloadString(easyPrivacyUrl));
+                    if (extra.Count > 100) { text += "\n# EasyPrivacy (whole-domain rules)\n" + string.Join("\n", extra) + "\n"; note = " (StevenBlack hosts + " + extra.Count.ToString("N0") + " EasyPrivacy domains)"; }
+                }
+                catch (Exception ex) { Log.Warn("EasyPrivacy download failed, using the hosts list only: " + ex.Message); note = " (EasyPrivacy unavailable: hosts list only)"; }
                 File.WriteAllText(Paths.BlocklistFile, text, Encoding.UTF8);
                 Load();
-                return "Blocklist updated: " + Count.ToString("N0") + " domains.";
+                return "Blocklist updated: " + Count.ToString("N0") + " domains" + note + ".";
             }
+        }
+
+        // Extracts rules that block a whole domain ("||tracker.example^" or "||tracker.example^$third-party") from an
+        // Adblock Plus filter list. Rules with paths, other options or exceptions need a full filter engine and are skipped.
+        public static List<string> EasyListDomains(string list)
+        {
+            var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in list.Split('\n'))
+            {
+                var m = Regex.Match(raw.Trim(), @"^\|\|([a-z0-9][a-z0-9\-\.]*\.[a-z]{2,})\^(\$third-party)?$", RegexOptions.IgnoreCase);
+                if (m.Success) result.Add(m.Groups[1].Value.ToLowerInvariant());
+            }
+            return result.OrderBy(x => x).ToList();
         }
     }
 

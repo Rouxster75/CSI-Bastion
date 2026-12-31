@@ -3,6 +3,7 @@
 // DNS-over-HTTPS (RFC 8484) so the network never sees plain DNS lookups. Traffic is relayed untouched: TLS stays end-to-end.
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -37,6 +38,38 @@ namespace Bastion
             Mode = s.DohMode == "secure" ? "secure" : "automatic";
             Template = s.DohTemplate();
             cache.Clear();
+        }
+
+        // Providers to try, in order: the chosen one first, then (for a built-in choice) the other built-in providers.
+        // A custom provider is never swapped for another one, as the user picked it on purpose.
+        public static List<KeyValuePair<string, string>> Candidates(Settings s)
+        {
+            var list = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>(s.DohProvider, s.DohTemplate()) };
+            if (Settings.DohProviders.ContainsKey(s.DohProvider))
+                foreach (var kv in Settings.DohProviders) if (kv.Key != s.DohProvider) list.Add(kv);
+            return list;
+        }
+
+        // Finds the first provider that answers on this network and makes it the active one (this session only).
+        // Returns its name; throws with every provider's error if none works.
+        public static string UseFirstWorkingProvider(Settings s)
+        {
+            var errors = new List<string>();
+            foreach (var c in Candidates(s))
+            {
+                try
+                {
+                    Template = c.Value;
+                    int ttl;
+                    ResolveViaDoh("example.com", out ttl);
+                    breakerUntil = DateTime.MinValue;
+                    Interlocked.Exchange(ref consecutiveFailures, 0);
+                    return c.Key;
+                }
+                catch (Exception ex) { errors.Add(c.Key + ": " + ex.Message); }
+            }
+            Template = s.DohTemplate();
+            throw new InvalidOperationException(string.Join("; ", errors));
         }
 
         static bool IsLocalName(string host)
@@ -122,7 +155,7 @@ namespace Bastion
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Accept = "application/dns-message";
             req.Timeout = 5000; req.ReadWriteTimeout = 5000;
-            req.UserAgent = "Bastion";
+            req.UserAgent = "CSI-Bastion";
             req.KeepAlive = true;
             using (var resp = (HttpWebResponse)req.GetResponse())
             using (var s = resp.GetResponseStream())

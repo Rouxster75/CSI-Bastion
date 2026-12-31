@@ -35,7 +35,15 @@ foreach ($f in $exe, 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll') {
 
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $src $exe), (Join-Path $src '*.dll') $target -Force
-if (Test-Path (Join-Path $PSScriptRoot 'README.md')) { Copy-Item (Join-Path $PSScriptRoot 'README.md') $target -Force }
+# Bundled uBlock Origin Lite (advanced ad blocking); replaced as a whole so an update never mixes versions.
+$ext = Join-Path $src 'extensions'
+if (Test-Path $ext) {
+    if (Test-Path (Join-Path $target 'extensions')) { Remove-Item (Join-Path $target 'extensions') -Recurse -Force }
+    Copy-Item $ext $target -Recurse -Force
+} else { Write-Warning "extensions folder not found - advanced ad blocking will be unavailable." }
+foreach ($doc in 'README.md', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md') {
+    foreach ($dir in $src, $PSScriptRoot) { if (Test-Path (Join-Path $dir $doc)) { Copy-Item (Join-Path $dir $doc) $target -Force; break } }
+}
 
 $shell = New-Object -ComObject WScript.Shell
 foreach ($lnk in $desktop, $start) {

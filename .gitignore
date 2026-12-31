@@ -1,0 +1,9 @@
+# Build output (rebuild with build.ps1)
+bin/
+dist/
+*.log
+*.tmp
+# Never commit secrets
+*.token
+.github-token*
+settings.json

@@ -1,0 +1,222 @@
+// Bastion Secure Browser - built-in pages (bastion://...). Plain-English, friendly, no external resources.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Text;
+
+namespace Bastion
+{
+    public static class Pages
+    {
+        static string H(string s) { return WebUtility.HtmlEncode(s ?? ""); }
+        static string Js(string s) { return (s ?? "").Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", " ").Replace("<", "\\x3c"); }
+
+        const string Css = @"
+:root{--bg:#f6f8fb;--card:#fff;--ink:#1d2433;--mute:#5d6b82;--ok:#0f8a5f;--warn:#b86e00;--bad:#c62828;--accent:#2557d6}
+@media (prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1e232c;--ink:#e8ecf3;--mute:#9aa6b8;--accent:#7aa2ff}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:920px;margin:0 auto;padding:32px 24px}
+h1{font-size:26px;margin:0 0 6px}h2{font-size:17px;margin:0 0 12px}
+.card{background:var(--card);border-radius:14px;padding:20px 22px;margin:16px 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.mute{color:var(--mute)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+button,.btn{font:inherit;border:0;border-radius:10px;padding:9px 16px;background:var(--accent);color:#fff;cursor:pointer;margin:4px 6px 4px 0}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+table{width:100%;border-collapse:collapse}td{padding:7px 4px;border-bottom:1px solid rgba(127,127,127,.18);vertical-align:top}
+td:first-child{color:var(--mute);width:34%}
+.pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600}
+.pill.ok{background:rgba(15,138,95,.12)}.pill.warn{background:rgba(184,110,0,.14)}.pill.bad{background:rgba(198,40,40,.12)}
+a{color:var(--accent)}code{font:13px Consolas,monospace}
+pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;overflow:auto;background:rgba(127,127,127,.08);padding:12px;border-radius:10px}";
+
+        static string Script()
+        {
+            return "<script>function send(c){window.chrome.webview.postMessage('" + BrowserTab.MessageToken + "|'+c);}</script>";
+        }
+
+        static string Page(string title, string body)
+        {
+            return "<!DOCTYPE html><html><head><meta charset='utf-8'><title>" + H(title) + "</title><style>" + Css +
+                   "</style>" + Script() + "</head><body><div class='wrap'>" + body + "</div></body></html>";
+        }
+
+        // ------------------------------------------------------------------ New tab
+        public static string NewTab(bool isPrivate, bool firstRun)
+        {
+            var s = Settings.Current;
+            var sb = new StringBuilder();
+            sb.Append("<div style='text-align:center;margin-top:9vh'>");
+            sb.Append("<div style='font-size:46px'>" + (isPrivate ? "&#128374;" : "&#128737;") + "</div>");
+            sb.Append("<h1>" + (isPrivate ? "Private tab" : "Bastion Secure Browser") + "</h1>");
+            sb.Append("<p class='mute'>" + (isPrivate
+                ? "Nothing from this tab is saved: no history, cookies or form data once you close it."
+                : "Search privately with " + H(s.SearchEngine) + " or type an address.") + "</p>");
+            sb.Append("<form onsubmit=\"send('go:'+document.getElementById('q').value);return false\" style='margin:26px auto;max-width:620px;display:flex;gap:8px'>");
+            sb.Append("<input id='q' autofocus autocomplete='off' placeholder='Search or type a web address' style='flex:1;font:inherit;font-size:17px;padding:13px 18px;border-radius:12px;border:1px solid rgba(127,127,127,.35);background:var(--card);color:var(--ink)'>");
+            sb.Append("<button>Go</button></form></div>");
+            if (firstRun)
+            {
+                sb.Append("<div class='card'><h2>Welcome! You're protected automatically</h2><p>No setup needed. Bastion is already:</p><ul>" +
+                          "<li>Encrypting every connection (HTTPS-Only), using quantum-resistant key exchange where the website supports it</li>" +
+                          "<li>Hiding which sites you visit from your network, by encrypting DNS lookups</li>" +
+                          "<li>Blocking trackers, ads that follow you, and crypto-miners</li>" +
+                          "<li>Refusing websites with invalid or forged certificates</li>" +
+                          "<li>Fixing itself if a page or the engine crashes</li></ul>" +
+                          "<p class='mute'>Click the shield next to the address bar any time to see how a site is protected.</p></div>");
+            }
+            sb.Append("<div class='card'><h2>Your protection</h2><table>");
+            sb.Append(Row("Encrypted connections", s.HttpsOnly ? Pill("ok", "HTTPS-Only on") : Pill("warn", "Off")));
+            string dns;
+            if (s.GuardReason() != null) dns = Pill("warn", "Managed by your organisation") + " <span class='mute'>work-device guard on - uses its DNS</span>";
+            else if (s.TunnelActive || s.Proxy.Length > 0) dns = Pill("ok", "Inside your tunnel");
+            else if (s.DohMode == "off" || !LocalProxy.Running) dns = Pill("warn", "Off");
+            else if (DohResolver.BreakerOpen) dns = Pill("warn", "Blocked by this network") + " <span class='mute'>using normal DNS, retrying every 5 min</span>";
+            else dns = Pill("ok", (DohResolver.Mode == "secure" ? "Strict" : "On") + " &middot; " + H(s.DohProvider));
+            sb.Append(Row("Private DNS", dns));
+            sb.Append(Row("Tracker blocking", s.BlockTrackers ? Pill("ok", "On") + " <span class='mute'>" + Blocklist.BlockedCount.ToString("N0") + " blocked this session</span>" : Pill("warn", "Off")));
+            string route;
+            if (s.TunnelEnabled && s.GuardReason() != null) route = Pill("warn", "Tunnel off") + " <span class='mute'>work-device guard - " + H(s.GuardReason()) + "</span>";
+            else if (s.TunnelActive)
+            {
+                var ts = TunnelMonitor.Last;
+                route = Settings.TunnelOverride == "block" ? Pill("bad", "Tunnel down - browsing paused (kill switch)")
+                      : Settings.TunnelOverride == "direct" ? Pill("warn", "Tunnel down - temporarily direct")
+                      : ts != null && ts.Ok ? Pill("ok", "Encrypted tunnel to " + H(s.TunnelHost)) + " <span class='mute'>" + ts.LatencyMs + " ms</span>"
+                      : Pill("warn", "Tunnel " + H(TunnelMonitor.Describe(ts)));
+            }
+            else route = s.Proxy.Length > 0 ? Pill("ok", "Through " + H(s.Proxy)) : "<span class='mute'>Direct (normal)</span>";
+            sb.Append(Row("Routing", route));
+            sb.Append("</table><p><button class='ghost' onclick=\"send('open:diagnostics')\">Run a security check-up</button>" +
+                      "<button class='ghost' onclick=\"send('open:settings')\">Settings</button></p></div>");
+            if (Store.Bookmarks.Count > 0)
+            {
+                sb.Append("<div class='card'><h2>Bookmarks</h2>");
+                foreach (var b in Store.Bookmarks.Take(24))
+                    sb.Append("<a class='btn ghost' style='display:inline-block;text-decoration:none;background:transparent;color:var(--accent);border:1px solid rgba(127,127,127,.3)' href='" + H(b.Url) + "'>" + H(Trim(b.Title, 28)) + "</a>");
+                sb.Append("</div>");
+            }
+            return Page(isPrivate ? "Private tab" : "New tab", sb.ToString());
+        }
+
+        // ------------------------------------------------------------------ Warnings
+        public static string HttpsUnavailable(string host, string httpUrl)
+        {
+            return Page("Not secure", "<div class='card' style='margin-top:10vh'><div style='font-size:40px'>&#9888;&#65039;</div>" +
+                "<h1>" + H(host) + " doesn't support secure connections</h1>" +
+                "<p>Bastion tried to open this site securely, but it only works over an unencrypted connection. " +
+                "Anyone on your network could see or change what you send and receive.</p>" +
+                "<p><b>Don't enter passwords, payment details or personal information on this site.</b></p>" +
+                "<p><button onclick=\"send('back')\">Go back (recommended)</button>" +
+                "<button class='ghost' onclick=\"send('insecure:" + Js(httpUrl) + "')\">Continue anyway</button></p></div>");
+        }
+
+        public static string CertificateBlocked(string url, string reason)
+        {
+            Uri u; string host = Uri.TryCreate(url, UriKind.Absolute, out u) ? u.Host : url;
+            string why = reason.Contains("Expired") || reason.Contains("DateInvalid") ? "Its security certificate has expired or isn't valid yet."
+                : reason.Contains("CommonName") ? "Its certificate belongs to a different website."
+                : reason.Contains("Authority") ? "Its certificate isn't issued by a trusted authority (it may be self-signed or forged)."
+                : reason.Contains("Revoked") ? "Its certificate has been revoked by the issuer."
+                : "Its security certificate couldn't be verified.";
+            return Page("Connection blocked", "<div class='card' style='margin-top:10vh'><div style='font-size:40px'>&#128721;</div>" +
+                "<h1>Bastion blocked " + H(host) + "</h1><p>" + H(why) + "</p>" +
+                "<p>Someone could be pretending to be this site to steal your information, so Bastion won't connect. " +
+                "This protection can't be switched off.</p><p class='mute'>Technical detail: " + H(reason) + "</p>" +
+                "<p><button onclick=\"send('back')\">Go back</button></p></div>");
+        }
+
+        public static string Message(string title, string message)
+        {
+            return Page(title, "<div class='card' style='margin-top:10vh'><h1>" + H(title) + "</h1><p>" + H(message) +
+                "</p><p><button onclick=\"send('home')\">Go to start page</button></p></div>");
+        }
+
+        // ------------------------------------------------------------------ History
+        public static string History(string filter)
+        {
+            var sb = new StringBuilder("<h1>History</h1><p class='mute'>Private tabs are never recorded.</p>" +
+                "<p><input id='f' value='" + H(filter) + "' placeholder='Search history' onkeydown=\"if(event.key=='Enter')send('history:'+this.value)\" " +
+                "style='font:inherit;padding:8px 12px;border-radius:10px;border:1px solid rgba(127,127,127,.35);width:60%;background:var(--card);color:var(--ink)'> " +
+                "<button class='ghost' onclick=\"if(confirm('Delete all browsing history?'))send('clearhistory')\">Clear history</button></p><div class='card'><table>");
+            var items = Store.History.AsEnumerable().Reverse();
+            if (!string.IsNullOrEmpty(filter))
+                items = items.Where(h => (h.Url ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0
+                                      || (h.Title ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0);
+            int n = 0;
+            foreach (var h in items.Take(400))
+            {
+                n++;
+                sb.Append("<tr><td>" + h.When.ToString("ddd d MMM, HH:mm") + "</td><td><a href='" + H(h.Url) + "'>" +
+                          H(Trim(string.IsNullOrEmpty(h.Title) ? h.Url : h.Title, 90)) + "</a><br><span class='mute' style='font-size:12px'>" + H(Trim(h.Url, 110)) + "</span></td></tr>");
+            }
+            if (n == 0) sb.Append("<tr><td colspan='2' class='mute'>Nothing here yet.</td></tr>");
+            sb.Append("</table></div>");
+            return Page("History", sb.ToString());
+        }
+
+        // ------------------------------------------------------------------ Diagnostics / security check-up
+        public class Check { public string Name, Status, Detail; }
+
+        public static string Diagnostics(Dictionary<string, string> engine, List<string[]> processes, SecurityInfo current,
+                                         List<Check> selfTest, bool selfTestRunning, List<string> healing)
+        {
+            var sb = new StringBuilder();
+            sb.Append("<h1>Security check-up &amp; diagnostics</h1><p class='mute'>Everything Bastion knows about its own health. " +
+                      "Problems it finds are fixed automatically where possible and listed under Self-healing.</p>");
+            sb.Append("<p><button onclick=\"send('diag:selftest')\"" + (selfTestRunning ? " disabled" : "") + ">" +
+                      (selfTestRunning ? "Checking... (about 30 seconds)" : "Run full security check") + "</button>" +
+                      "<button class='ghost' onclick=\"send('diag:refresh')\">Refresh</button>" +
+                      "<button class='ghost' onclick=\"send('diag:copy')\">Copy report</button>" +
+                      "<button class='ghost' onclick=\"send('diag:logs')\">Open log folder</button>" +
+                      "<button class='ghost' onclick=\"send('diag:taskmgr')\">Engine task manager</button>" +
+                      "<button class='ghost' onclick=\"send('diag:blocklist')\">Update blocklist</button>" +
+                      "<button class='ghost' onclick=\"if(confirm('Delete cache, cookies and site data?'))send('diag:clear')\">Clear browsing data</button>" +
+                      "<button class='ghost' onclick=\"if(confirm('Reset all settings to the secure defaults?'))send('diag:reset')\">Reset settings</button></p>");
+
+            if (selfTest != null && selfTest.Count > 0)
+            {
+                int fails = selfTest.Count(c => c.Status == "FAIL"), warns = selfTest.Count(c => c.Status == "WARN");
+                sb.Append("<div class='card'><h2>Security check results " +
+                          (fails > 0 ? Pill("bad", fails + " problem(s)") : warns > 0 ? Pill("warn", warns + " warning(s)") : Pill("ok", "All passed")) + "</h2><table>");
+                foreach (var c in selfTest)
+                    sb.Append(Row(H(c.Name), Pill(c.Status == "PASS" ? "ok" : c.Status == "WARN" ? "warn" : "bad", c.Status) + " " + H(c.Detail)));
+                sb.Append("</table></div>");
+            }
+
+            if (current != null && current.IsHttps)
+            {
+                sb.Append("<div class='card'><h2>Connection to " + H(SafeHost(current.Url)) + "</h2><table>");
+                sb.Append(Row("Protocol", H(current.Protocol)));
+                sb.Append(Row("Key exchange", H(current.KeyExchangeGroup) + (current.PostQuantum ? " " + Pill("ok", "quantum-resistant") : "")));
+                sb.Append(Row("Cipher", H(current.Cipher)));
+                sb.Append(Row("Certificate issued to", H(current.Subject)));
+                sb.Append(Row("Issued by", H(current.Issuer) + (current.InterceptedBy != null ? " " + Pill("warn", "inspected by a security product") : "")));
+                sb.Append(Row("Valid until", current.ValidTo == DateTime.MinValue ? "" : current.ValidTo.ToString("d MMM yyyy")));
+                sb.Append(Row("Certificate Transparency", H(current.CtCompliance)));
+                sb.Append(Row("Encrypted Client Hello", current.Ech ? Pill("ok", "yes") : "<span class='mute'>not offered by site</span>"));
+                sb.Append("</table></div>");
+            }
+
+            sb.Append("<div class='card'><h2>Engine</h2><table>");
+            foreach (var kv in engine) sb.Append(Row(H(kv.Key), "<code>" + H(kv.Value) + "</code>"));
+            sb.Append("</table></div>");
+
+            sb.Append("<div class='card'><h2>Engine processes</h2><table><tr><td>Kind</td><td>PID &middot; memory</td></tr>");
+            foreach (var p in processes) sb.Append(Row(H(p[0]), H(p[1])));
+            sb.Append("</table></div>");
+
+            sb.Append("<div class='card'><h2>Self-healing activity</h2>");
+            if (healing.Count == 0) sb.Append("<p class='ok'>Nothing needed fixing this session.</p>");
+            else { sb.Append("<ul>"); foreach (var h in healing) sb.Append("<li>" + H(h) + "</li>"); sb.Append("</ul>"); }
+            sb.Append("</div>");
+
+            sb.Append("<div class='card'><h2>Recent log</h2><pre>" + H(string.Join("\n", Log.RecentLines().AsEnumerable().Reverse().Take(80))) + "</pre></div>");
+            return Page("Diagnostics", sb.ToString());
+        }
+
+        static string SafeHost(string url) { Uri u; return Uri.TryCreate(url, UriKind.Absolute, out u) ? u.Host : url; }
+        static string Row(string k, string v) { return "<tr><td>" + k + "</td><td>" + v + "</td></tr>"; }
+        static string Pill(string cls, string text) { return "<span class='pill " + cls + "'><span class='" + cls + "'>" + text + "</span></span>"; }
+        static string Trim(string s, int n) { s = s ?? ""; return s.Length <= n ? s : s.Substring(0, n - 1) + "\u2026"; }
+    }
+}

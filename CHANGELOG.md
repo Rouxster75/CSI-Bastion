@@ -8,6 +8,11 @@ CSI BastionBrowser uses MAJOR.MINOR.PATCH version numbers:
 
 After a major or minor update, CSI BastionBrowser opens this page once. You can find it again at any time under Menu → What's new.
 
+## 2.2.1 - 2026-12-31 (patch update)
+
+- **Updates come from the official repository out of the box.** Rouxster75/CSI-Bastion is built in as the update source, and automatic updates are on by default ("Install automatically"), so a new copy needs no setup apart from an access token while the repository is private. Settings → Updates shows the repository in use. Type another one to use it instead, or clear the box to go back to the official one.
+- **Oval address bar.** The address bar is now a clean oval. The security badge is an oval that sits evenly inside the left end, the star is centred in the right end, and the text lines up between them. Before, the square corners of the badge and the star cut into the bar's rounded ends and its blue focus ring.
+
 ## 2.2.0 - 2026-12-31 (minor update)
 
 A new look, modelled on the most popular browsers.

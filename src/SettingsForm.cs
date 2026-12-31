@@ -180,7 +180,7 @@ namespace BastionBrowser
 
             Heading("Updates");
             updateMode = Combo("Updates", UpdateModeLabels);
-            updateRepo = TextField("Update source", "Your GitHub repository as owner/name. Leave empty to use the one this copy was built with.");
+            updateRepo = TextField("Update source", "The GitHub repository updates come from, as owner/name. The official one is " + Updater.DefaultRepo + "; clear the box to go back to it.");
             updateToken = TextField("Access token", "Needed only for a private repository: a fine-grained GitHub token with read-only 'Contents' access to that one repository. Stored encrypted for your Windows account. Leave blank to keep the saved token.");
             updateToken.UseSystemPasswordChar = true;
             var checkNow = new Button { Text = "Check now", Location = new Point(D(24), y), Width = D(150), Height = D(30) };
@@ -207,6 +207,8 @@ namespace BastionBrowser
 
         static readonly string[] UpdateModeValues = { "auto", "ask", "off" };
         static readonly string[] UpdateModeLabels = { "Install automatically (recommended)", "Ask before installing", "Off (check only from the menu)" };
+        // Stored empty while it is the default source, so the built-in repository keeps applying.
+        string RepoValue { get { string r = updateRepo.Text.Trim(); return r.Length == 0 || string.Equals(r, Updater.Source(new Settings { UpdateRepo = "" }), StringComparison.OrdinalIgnoreCase) ? "" : r; } }
         string UpdateModeValue { get { return UpdateModeValues[Math.Max(0, updateMode.SelectedIndex)]; } }
         ComboBox theme;
         static string CSIThemeLabel(string m) { return BastionBrowser.Theme.Label(m); }
@@ -221,7 +223,7 @@ namespace BastionBrowser
             p.NordCountry = NordVpn.Countries[Math.Max(0, nordCountry.SelectedIndex)][1];
             p.NordServers = original.NordServers; p.NordServersCountry = original.NordServersCountry; p.NordServersFetched = original.NordServersFetched;
             p.LastVersion = original.LastVersion; p.NewTabProtectionOpen = original.NewTabProtectionOpen; p.Theme = ThemeValue; p.WindowBounds = original.WindowBounds;
-            p.UpdateRepo = updateRepo.Text.Trim(); p.UpdateTokenProtected = original.UpdateTokenProtected; p.UpdateMode = UpdateModeValue; p.AutoCheckUpdates = p.UpdateMode != "off";
+            p.UpdateRepo = RepoValue; p.UpdateTokenProtected = original.UpdateTokenProtected; p.UpdateMode = UpdateModeValue; p.AutoCheckUpdates = p.UpdateMode != "off";
             p.LastUpdateCheck = original.LastUpdateCheck; p.SkippedVersion = original.SkippedVersion;
             return p;
         }
@@ -248,7 +250,7 @@ namespace BastionBrowser
             trackers.Checked = s.BlockTrackers;
             adblock.Checked = s.AdvancedAdBlocking;
             updateMode.SelectedIndex = Math.Max(0, Array.IndexOf(UpdateModeValues, s.UpdateMode));
-            updateRepo.Text = s.UpdateRepo ?? "";
+            updateRepo.Text = Updater.Source(s);   // shows the repository in use (the built-in one when none is set)
             updateToken.Text = "";
             strictTp.Checked = s.StrictTrackingPrevention;
             webrtc.Checked = s.BlockWebRtcLeaks;
@@ -288,7 +290,7 @@ namespace BastionBrowser
                     NordCountry = NordVpn.Countries[Math.Max(0, nordCountry.SelectedIndex)][1],
                     NordServers = original.NordServers, NordServersCountry = original.NordServersCountry, NordServersFetched = original.NordServersFetched,
                     AdvancedAdBlocking = adblock.Checked, LastVersion = original.LastVersion, NewTabProtectionOpen = original.NewTabProtectionOpen, Theme = ThemeValue, WindowBounds = original.WindowBounds,
-                    UpdateRepo = updateRepo.Text.Trim(), UpdateTokenProtected = original.UpdateTokenProtected, UpdateMode = UpdateModeValue, AutoCheckUpdates = UpdateModeValue != "off",
+                    UpdateRepo = RepoValue, UpdateTokenProtected = original.UpdateTokenProtected, UpdateMode = UpdateModeValue, AutoCheckUpdates = UpdateModeValue != "off",
                     LastUpdateCheck = original.LastUpdateCheck, SkippedVersion = original.SkippedVersion
                 };
                 if (tunnelPass.Text.Length > 0) r.SetTunnelPassword(tunnelPass.Text);

@@ -315,6 +315,7 @@ namespace BastionBrowser
     {
         public Func<Color> Tint = () => Theme.P.Icon;
         public float GlyphPt = 11f;
+        public Action<Graphics> PaintBackground;   // optional: draws what lies behind (e.g. the rounded address bar)
         bool hover, down;
 
         public ChromeButton()
@@ -335,7 +336,7 @@ namespace BastionBrowser
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(BackColor.A < 255 ? Theme.P.Toolbar : BackColor);
+            if (PaintBackground != null) PaintBackground(g); else g.Clear(BackColor.A < 255 ? Theme.P.Toolbar : BackColor);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int d = Math.Min(Width, Height) - 2;
             var circle = new Rectangle((Width - d) / 2, (Height - d) / 2, d, d);
@@ -582,24 +583,39 @@ namespace BastionBrowser
         {
             Box.BackColor = Fill; Box.ForeColor = Theme.P.Text;
             Chip.Invalidate(); Star.BackColor = Fill; Star.Invalidate();
+            var cb = Star as ChromeButton; if (cb != null) cb.PaintBackground = g => PaintSurfaceFor(Star, g);
             Invalidate();
         }
 
         protected override void OnDpiChangedAfterParent(EventArgs e) { base.OnDpiChangedAfterParent(e); Box.Font = Theme.PxFont(this, "Segoe UI", 11f); PerformLayout(); Invalidate(); }
 
+        // Oval layout: the security chip is an oval centred in the left rounded end (the same gap all round), the star a
+        // circle centred in the right rounded end, and the text sits between them, vertically centred.
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            int h = Height;
-            Chip.Location = new Point(Theme.Px(this, 4), (h - Chip.Height) / 2);
-            Star.Location = new Point(Width - Star.Width - Theme.Px(this, 3), (h - Star.Height) / 2);
-            int left = Chip.Right + Theme.Px(this, 8), right = Star.Left - Theme.Px(this, 4);
+            int h = Height, r = h / 2;
+            Chip.Location = new Point((h - Chip.Height) / 2, (h - Chip.Height) / 2);
+            Star.Location = new Point(Width - r - Star.Width / 2, (h - Star.Height) / 2);
+            int left = Chip.Right + Theme.Px(this, 10), right = Star.Left - Theme.Px(this, 6);
             Box.SetBounds(left, (h - Box.PreferredHeight) / 2 + 1, Math.Max(20, right - left), Box.PreferredHeight);
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        // The chip and the star are drawn on top of this surface: they call this first, so the oval (and its focus
+        // ring) shows around them instead of a square patch over the rounded ends.
+        public void PaintSurfaceFor(Control child, Graphics g)
         {
-            var g = e.Graphics; var p = Theme.P;
+            var state = g.Save();
+            g.TranslateTransform(-child.Left, -child.Top);
+            DrawSurface(g);
+            g.Restore(state);
+        }
+
+        protected override void OnPaint(PaintEventArgs e) { DrawSurface(e.Graphics); }
+
+        void DrawSurface(Graphics g)
+        {
+            var p = Theme.P;
             g.Clear(p.Toolbar);   // the toolbar colour shows around the rounded ends
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);

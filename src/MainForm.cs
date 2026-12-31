@@ -1330,15 +1330,20 @@ namespace BastionBrowser
         void PaintShield(object sender, PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(omni != null ? omni.Fill : Theme.P.Omnibox);
+            // The address bar's oval shows around the chip (no square patch over its rounded end).
+            if (omni != null) omni.PaintSurfaceFor(shieldBtn, g); else g.Clear(Theme.P.Omnibox);
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             string glyph, label; Color col;
             ShieldState(current, out glyph, out label, out col);
+            // An oval: the icon sits in the left semicircle, the label in the middle, the same margin at the right end.
+            float h = shieldBtn.Height - 1f;
             using (var bg = new SolidBrush(Color.FromArgb(Theme.P.Dark ? 46 : 30, col)))
-            using (var path = Theme.RoundRect(new RectangleF(0, 0, shieldBtn.Width - 1, shieldBtn.Height - 1), (shieldBtn.Height - 1) / 2f))
+            using (var path = Theme.RoundRect(new RectangleF(0.5f, 0.5f, shieldBtn.Width - 1.5f, h - 0.5f), h / 2f))
                 g.FillPath(bg, path);
-            TextRenderer.DrawText(g, glyph, ChipIconFont, new Rectangle(Theme.Px(shieldBtn, 6), 0, Theme.Px(shieldBtn, 22), shieldBtn.Height), col, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, label, ChipFont, new Rectangle(Theme.Px(shieldBtn, 30), 0, shieldBtn.Width - Theme.Px(shieldBtn, 34), shieldBtn.Height), col, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            int H = shieldBtn.Height, iconBox = H;   // the icon is centred in a square the height of the oval
+            TextRenderer.DrawText(g, glyph, ChipIconFont, new Rectangle(Theme.Px(shieldBtn, 2), 0, iconBox, H), col, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+            int textLeft = Theme.Px(shieldBtn, 2) + iconBox - Theme.Px(shieldBtn, 2);
+            TextRenderer.DrawText(g, label, ChipFont, new Rectangle(textLeft, 0, shieldBtn.Width - textLeft - H / 2, H), col, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
 
         // The chip is as wide as its label (no more "CSI BastionBrow...").
@@ -1346,7 +1351,9 @@ namespace BastionBrowser
         {
             string glyph, label; Color col;
             ShieldState(current, out glyph, out label, out col);
-            int w = Math.Min(Theme.Px(shieldBtn, 200), Theme.Px(shieldBtn, 42) + TextRenderer.MeasureText(label, ChipFont, Size.Empty, TextFormatFlags.NoPadding).Width);
+            // icon square + label + half the height at the right end, so the text never touches the rounded end
+            int H = shieldBtn.Height;
+            int w = Math.Min(Theme.Px(shieldBtn, 220), H + H / 2 + TextRenderer.MeasureText(label, ChipFont, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width);
             if (shieldBtn.Width != w) { shieldBtn.Width = w; if (omni != null) omni.PerformLayout(); }
             shieldBtn.Invalidate();
         }

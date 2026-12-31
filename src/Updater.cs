@@ -46,7 +46,11 @@ namespace BastionBrowser
             }
         }
 
-        // Where updates come from: Settings, else update-source.txt shipped next to the program ("owner/repository").
+        // The official CSI BastionBrowser repository: where updates come from unless Settings > Updates (or an
+        // update-source.txt next to the program) names another one.
+        public const string DefaultRepo = "Rouxster75/CSI-Bastion";
+
+        // Where updates come from: Settings, else update-source.txt shipped next to the program, else the built-in default.
         public static string Source(Settings s)
         {
             if (IsValidRepo(s.UpdateRepo)) return s.UpdateRepo.Trim();
@@ -56,7 +60,7 @@ namespace BastionBrowser
                 if (File.Exists(f)) { var v = File.ReadAllText(f).Trim(); if (IsValidRepo(v)) return v; }
             }
             catch { }
-            return null;
+            return DefaultRepo;
         }
 
         public static bool IsValidRepo(string r) { return r != null && Regex.IsMatch(r.Trim(), @"^[A-Za-z0-9][A-Za-z0-9\-]{0,38}/[A-Za-z0-9._\-]{1,100}$"); }

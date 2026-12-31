@@ -120,8 +120,7 @@ namespace BastionBrowser
             ApplyTheme();
             Wire();
             // The ad-blocking extension is ready before the first page loads, so nothing slips through.
-            // (A Tor window runs without extensions: fewer things that make it stand out, nothing installed in its profile.)
-            if (!MainForm.TorMode) await AdBlock.EnsureAsync(Core, opts.ProfileName + (IsPrivate ? "/inprivate" : ""));
+            await AdBlock.EnsureAsync(Core, opts.ProfileName + (IsPrivate ? "/inprivate" : ""));
         }
 
         // Light/dark: what pages see as prefers-color-scheme, and the background shown before a page paints.
@@ -145,9 +144,8 @@ namespace BastionBrowser
             st.IsStatusBarEnabled = false;                 // we draw our own status bar
             st.IsPasswordAutosaveEnabled = Settings.Current.SavePasswords && !IsPrivate;
             st.IsGeneralAutofillEnabled = !IsPrivate;
-            // Microsoft Defender SmartScreen phishing/malware checks - not in a Tor window, where they would tell Microsoft
-            // which addresses are visited (tracker and certificate protection still apply there).
-            st.IsReputationCheckingRequired = !MainForm.TorMode;
+            // Microsoft Defender SmartScreen phishing and malware checks.
+            st.IsReputationCheckingRequired = true;
             st.AreDevToolsEnabled = true;
             st.AreBrowserAcceleratorKeysEnabled = true;   // Ctrl+F, Ctrl+P, zoom, etc. behave like a normal browser
             var profile = Core.Profile;

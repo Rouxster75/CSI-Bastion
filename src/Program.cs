@@ -1,4 +1,4 @@
-// CSI BastionBrowser - entry point with a watchdog that restarts the browser if it ever crashes.
+﻿// CSI BastionBrowser - entry point with a watchdog that restarts the browser if it ever crashes.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -37,8 +37,6 @@ namespace BastionBrowser
 
             // A web address on the command line (e.g. "Open with CSI BastionBrowser") is opened in a new tab.
             string url = a.Where((x, i) => !x.StartsWith("--") && (i == 0 || a[i - 1] != "--selftest")).FirstOrDefault();
-            // Private window with Tor: a separate process with its own engine, never supervised or restored.
-            if (a.Contains("--tor")) return RunTor(a.Contains("--safe-mode"), url);
             if (!a.Contains("--child") && !a.Contains("--no-watchdog") && selfTest == null)
                 return Watchdog(a, url);
             return RunBrowser(a.Contains("--restore"), a.Contains("--safe-mode"), selfTest, url);
@@ -94,59 +92,6 @@ namespace BastionBrowser
 
         // ---------------------------------------------------------------- Browser process
         static string Quote(string url) { return string.IsNullOrEmpty(url) ? "" : " \"" + url.Replace("\"", "") + "\""; }
-
-        // ---------------------------------------------------------------- Private windows with Tor
-        public const string TorMutexName = "CSI-BastionBrowser.TorWindow";
-        public const string TorNewTabEvent = "CSI-BastionBrowser.TorWindow.NewTab";
-
-        static int RunTor(bool safeMode, string url)
-        {
-            SetUpErrorHandling();
-            Log.Info("CSI BastionBrowser " + MainForm.Version + " starting a private window with Tor" + (safeMode ? " (safe mode)" : ""));
-            Settings.Load();
-            string blocked = TorService.Blocked(Settings.Current);
-            if (blocked != null) { MessageBox.Show(blocked, "Private window with Tor", MessageBoxButtons.OK, MessageBoxIcon.Information); return 0; }
-            bool createdNew;
-            using (var mutex = new Mutex(true, TorMutexName, out createdNew))
-            {
-                if (!createdNew)
-                {
-                    // One Tor window process at a time (one Tor, one profile): ask it for another tab instead.
-                    try { using (var ev = EventWaitHandle.OpenExisting(TorNewTabEvent)) ev.Set(); } catch { }
-                    return 0;
-                }
-                Blocklist.Load();
-                Store.Load();          // bookmarks are shown, never changed, in a Tor window
-                TorService.CleanUp();  // anything left by a window that didn't close normally
-                string problem = TorService.Prepare(Settings.Current);
-                if (problem != null) { MessageBox.Show(problem, "Private window with Tor", MessageBoxButtons.OK, MessageBoxIcon.Information); return 0; }
-                MainForm.TorMode = true;
-                try
-                {
-                    using (var ev = new EventWaitHandle(false, EventResetMode.AutoReset, TorNewTabEvent))
-                    {
-                        var form = new MainForm(false, safeMode, null, url);
-                        var waiter = new Thread(() =>
-                        {
-                            while (true)
-                            {
-                                try { ev.WaitOne(); } catch { return; }
-                                try { form.BeginInvoke((Action)form.OpenTorTabFromOutside); } catch { return; }
-                            }
-                        }) { IsBackground = true };
-                        waiter.Start();
-                        Application.Run(form);
-                    }
-                }
-                finally
-                {
-                    TorService.Stop();
-                    TorService.CleanUp();
-                }
-            }
-            Log.Info("Private window with Tor closed; its browsing data was removed.");
-            return 0;
-        }
 
         static void SetUpErrorHandling()
         {

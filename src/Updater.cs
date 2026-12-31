@@ -41,7 +41,8 @@ namespace BastionBrowser
             get
             {
                 string o = Environment.GetEnvironmentVariable("CSI_BASTIONBROWSER_UPDATE_API");
-                if (!string.IsNullOrEmpty(o) && Regex.IsMatch(o, @"^http://(127\.0\.0\.1|localhost)(:\d+)?(/|$)", RegexOptions.IgnoreCase)) return o.TrimEnd('/');
+                // Test hook, honoured only in test mode (a DevTools port is set) and only for a local stand-in server.
+                if (Settings.DebugPort > 0 && !string.IsNullOrEmpty(o) && Regex.IsMatch(o, @"^http://(127\.0\.0\.1|localhost)(:\d+)?(/|$)", RegexOptions.IgnoreCase)) return o.TrimEnd('/');
                 return "https://api.github.com";
             }
         }
@@ -193,6 +194,13 @@ namespace BastionBrowser
             string dir = StageFiles(zipPath, expected);
             string sigProblem = UpdateSigning.CheckPackage(dir, out signed);
             if (sigProblem != null) { try { Directory.Delete(dir, true); } catch { } throw new UpdateException(sigProblem + " Nothing was installed."); }
+            // Every release since 2.2.0 is signed: an unsigned package claiming such a version was repackaged or changed.
+            Version inside = signed ? null : StagedVersion(dir);
+            if (!signed && UpdateSigning.HasKey && inside != null && inside >= new Version(2, 2, 0))
+            {
+                try { Directory.Delete(dir, true); } catch { }
+                throw new UpdateException("The package for " + inside + " has no publisher signature, but every CSI BastionBrowser release since 2.2.0 is signed. It may have been changed after it was published. Nothing was installed.");
+            }
             Log.Info("Package " + Path.GetFileName(zipPath) + (signed ? ": publisher signature and file checksums verified." : ": no publisher signature (made before 2.2.0)."));
             return dir;
         }

@@ -125,7 +125,7 @@ namespace BastionBrowser
         public bool SavePasswords { get; set; }
         public bool ClearDataOnExit { get; set; }
         public bool DisableGpu { get; set; }
-        public string Proxy { get; set; }                // e.g. socks5://127.0.0.1:9050 (Tor) - empty = system default
+        public string Proxy { get; set; }                // e.g. http://proxy.example:8080 - empty = system default
         public bool RestoreSession { get; set; }
         public bool FirstRunDone { get; set; }
         public int GpuCrashCount { get; set; }
@@ -179,12 +179,6 @@ namespace BastionBrowser
         }
         // Last version that ran, to show "What's new" after a major or minor update.
         public string LastVersion { get; set; }
-        // Private windows with Tor (default OFF): the Tor you installed yourself (TorPath, empty = look in the usual places),
-        // optional bridge lines for networks that block Tor, and how long to wait for Tor to connect.
-        public bool AllowTorWindows { get; set; }
-        public string TorPath { get; set; }
-        public string TorBridges { get; set; }
-        public int TorStartTimeoutSeconds { get; set; }
 
         public bool IsNord { get { return TunnelProvider == "nordvpn"; } }
         // Runtime only: which cached NordVPN server is in use (moves on when one is unreachable).
@@ -276,14 +270,22 @@ namespace BastionBrowser
                 AutoCheckUpdates = true,
                 UpdateMode = "auto",
                 SkippedVersion = "",
-                AllowTorWindows = false,
-                TorPath = "",
-                TorBridges = "",
-                TorStartTimeoutSeconds = 120,
             };
         }
 
         public static Settings Current;
+
+        // Private windows with Tor were removed in 2.4.0: delete what 2.3.x may have left in the data folder (Tor's
+        // settings and cookie, a Tor window profile, a Tor download), once and quietly.
+        static void RemoveTorLeftovers()
+        {
+            foreach (var name in new[] { "Tor", "TorProfile", "TorBundle" })
+            {
+                string dir = Path.Combine(Paths.Root, name);
+                try { if (Directory.Exists(dir)) { Directory.Delete(dir, true); Log.Info("Removed " + dir + " (Tor windows are no longer part of CSI BastionBrowser)."); } }
+                catch (Exception ex) { Log.Warn("Couldn't remove " + dir + ": " + ex.Message); }
+            }
+        }
 
         public static Settings Load()
         {
@@ -291,6 +293,7 @@ namespace BastionBrowser
             // Settings saved by 1.x have no LastVersion: switch on features that are on by default since 2.0.
             if (string.IsNullOrEmpty(s.LastVersion)) s.AdvancedAdBlocking = true;
             s.Validate();
+            RemoveTorLeftovers();
             Current = s;
             return s;
         }
@@ -320,16 +323,12 @@ namespace BastionBrowser
             // Older settings: an unticked "check automatically" box means off; everything else installs automatically.
             if (UpdateMode != "auto" && UpdateMode != "ask" && UpdateMode != "off") UpdateMode = AutoCheckUpdates == false ? "off" : "auto";
             AutoCheckUpdates = UpdateMode != "off";
-            TorPath = (TorPath ?? "").Trim().Trim('"');
-            if (TorPath.Length > 0 && !TorPath.EndsWith("tor.exe", StringComparison.OrdinalIgnoreCase)) { Log.Warn("Tor path must point to tor.exe; ignored."); TorPath = ""; }
-            if (TorBridges == null) TorBridges = "";
-            if (TorStartTimeoutSeconds < 30 || TorStartTimeoutSeconds > 600) TorStartTimeoutSeconds = 120;
             if (TunnelEnabled && !IsNord && TunnelHost == null) { Log.Warn("Tunnel server address is invalid; tunnel disabled."); TunnelEnabled = false; }
             if (Proxy == null) Proxy = "";
             Proxy = Proxy.Trim();
             if (Proxy.Length > 0 && !Regex.IsMatch(Proxy, @"^(socks5|socks4|http|https)://[\w\.\-]+:\d+$", RegexOptions.IgnoreCase))
             {
-                Log.Warn("Invalid proxy '" + Proxy + "' ignored (expected e.g. socks5://127.0.0.1:9050).");
+                Log.Warn("Invalid proxy '" + Proxy + "' ignored (expected e.g. http://proxy.example:8080 or socks5://127.0.0.1:1080).");
                 Proxy = "";
             }
         }

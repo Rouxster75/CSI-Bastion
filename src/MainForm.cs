@@ -47,17 +47,13 @@ namespace BastionBrowser
 
         readonly string startUrl;
 
-        // This process is a private window with Tor (see Tor.cs): every tab is private and goes through Tor, nothing is saved.
-        public static bool TorMode;
-        const string TorTitle = "Private window with Tor - CSI BastionBrowser";
-        // A Tor window's home is its Tor tab (which shows the connection state), not the normal home page.
-        static string HomeUrl { get { return TorMode ? "bastion://newtab" : Settings.Current.HomePage; } }
+        static string HomeUrl { get { return Settings.Current.HomePage; } }
 
         public MainForm(bool restore, bool safeMode, string selfTestOut, string startUrl = null)
         {
             this.startUrl = startUrl;
             this.restore = restore; this.safeMode = safeMode; this.selfTestOut = selfTestOut;
-            Text = TorMode ? TorTitle : "CSI BastionBrowser";
+            Text = "CSI BastionBrowser";
             // Layout is written for 100 % scaling; Windows Forms scales it to each screen's DPI (per-monitor, see app.manifest).
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -252,7 +248,7 @@ namespace BastionBrowser
 
         void RememberWindow()
         {
-            if (TorMode || Settings.DebugPort > 0 || selfTestOut != null || Settings.Current == null || isFullScreen) return;
+            if (Settings.DebugPort > 0 || selfTestOut != null || Settings.Current == null || isFullScreen) return;
             var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
             if (r.Width < 200 || r.Height < 150) return;
             Settings.Current.WindowBounds = r.X + "," + r.Y + "," + r.Width + "," + r.Height + "," + (WindowState == FormWindowState.Maximized ? "max" : "normal");
@@ -332,8 +328,6 @@ namespace BastionBrowser
             };
             add("New tab", "Ctrl+T", async () => await OpenTab(HomeUrl, false));
             add("New private tab", "Ctrl+Shift+N", async () => await OpenTab("bastion://newtab", true));
-            if (!TorMode) add("New private window with Tor", "Alt+Shift+N", () => OpenTorWindow());
-            else add("New Tor circuit", "", () => NewTorCircuit());
             add("Reopen closed tab", "Ctrl+Shift+T", async () => await ReopenClosed());
             mainMenu.Items.Add(new ToolStripSeparator());
             add("History", "Ctrl+H", async () => await OpenTab("bastion://history", false));
@@ -395,32 +389,17 @@ namespace BastionBrowser
             {
                 var m = mode;
                 var it = new ToolStripMenuItem(Theme.Label(m)) { Tag = (m == "light" ? "\uE706|orange" : m == "dark" ? "\uE708|blue" : "\uE7F4|teal") };
-                it.Click += delegate { if (!TorMode) { Settings.Current.Theme = m; Settings.Current.Save(); } Theme.Set(m); };
+                it.Click += delegate { Settings.Current.Theme = m; Settings.Current.Save(); Theme.Set(m); };
                 look.DropDownItems.Add(it);
             }
             look.DropDownOpening += delegate { foreach (ToolStripMenuItem it in look.DropDownItems) it.Checked = it.Text == Theme.Label(Theme.Mode); };
             look.DropDown.Renderer = Theme.Renderer;
             mainMenu.Items.Insert(mainMenu.Items.IndexOf(mainMenu.Items.Cast<ToolStripItem>().First(i => i.Text == "Settings")) + 1, look);
 
-            if (TorMode)
-            {
-                // A Tor window keeps nothing and changes nothing: no history, settings, updates or data clean-up here
-                // (those belong to the normal window; this window's data is deleted when it closes).
-                var drop = new HashSet<string> { "New private tab", "Reopen closed tab", "History", "Settings", "Clear browsing data", "What's new",
-                                                 "Install update from file...", updateMenu.Text, rollbackMenu.Text };
-                foreach (var it in mainMenu.Items.Cast<ToolStripItem>().Where(i => drop.Contains(i.Text)).ToList()) mainMenu.Items.Remove(it);
-                // No two separators in a row after the removals.
-                for (int i = mainMenu.Items.Count - 1; i > 0; i--)
-                    if (mainMenu.Items[i] is ToolStripSeparator && mainMenu.Items[i - 1] is ToolStripSeparator) mainMenu.Items.RemoveAt(i);
-                var about = new ToolStripMenuItem("About Tor windows") { Tag = "\uE946|purple" };
-                about.Click += delegate { BeginInvoke((Action)(() => MessageBox.Show(this, TorAboutText(), "Private window with Tor", MessageBoxButtons.OK, MessageBoxIcon.Information))); };
-                mainMenu.Items.Insert(mainMenu.Items.IndexOf(mainMenu.Items.Cast<ToolStripItem>().First(i => i.Text == "Exit")), about);
-            }
 
             var icons = new Dictionary<string, string>
             {
                 { "New tab", "\uE710|blue" }, { "New private tab", "\uE727|purple" }, { "Reopen closed tab", "\uE7A7|blue" },
-                { "New private window with Tor", "\uE774|purple" }, { "New Tor circuit", "\uE895|purple" },
                 { "History", "\uE81C|teal" }, { "Downloads", "\uE896|blue" }, { "Bookmarks", "\uE734|gold" },
                 { "Zoom in", "\uE8A3|icon" }, { "Zoom out", "\uE71F|icon" }, { "Find on page", "\uE721|icon" }, { "Print", "\uE749|icon" },
                 { "Full screen", "\uE740|icon" }, { "Security check-up", "\uEA18|green" }, { "Settings", "\uE713|icon" },
@@ -553,7 +532,6 @@ namespace BastionBrowser
 
         async Task StartAsync()
         {
-            if (TorMode) { await StartTorWindowAsync(); return; }
             // Check the tunnel BEFORE the engine starts, so the password is never sent over an intercepted connection.
             if (Settings.Current.TunnelActive && Settings.Current.IsNord) await RefreshNordAsync(false, false);
             if (Settings.Current.TunnelActive) await CheckTunnelAsync(false);
@@ -610,194 +588,6 @@ namespace BastionBrowser
                 await OpenTab("bastion://whatsnew", false);
             }
             else if (kind == "patch") statusText.Text = "CSI BastionBrowser was updated to " + Version + " (fixes and improvements).";
-        }
-
-        // ================================================================== Private windows with Tor
-        bool torConnecting;
-        string torError;                 // why Tor isn't connected, or null
-        int torShownProgress = -1; string torShownError = "";
-        readonly List<DateTime> torRestarts = new List<DateTime>();
-        // In test mode a Tor window gets its own DevTools port, next to the normal window's.
-        static int TorDebugPort { get { return Settings.DebugPort > 0 ? Settings.DebugPort + 1 : 0; } }
-
-        // Normal window: Menu > New private window with Tor (Alt+Shift+N).
-        void OpenTorWindow()
-        {
-            if (TorMode) { var _ = OpenTab("bastion://newtab", true); return; }
-            var s = Settings.Current;
-            if (!s.AllowTorWindows)
-            {
-                if (MessageBox.Show(this, "Private windows with Tor are turned off.\n\nWhen on, they send a separate window's traffic - including the lookup of each site's name - through the Tor network, " +
-                    "so websites and your network can't see your IP address. They use the Tor you install yourself (for example Tor Browser).\n\nOpen Settings to turn them on?",
-                    "Private window with Tor", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) ShowSettings();
-                return;
-            }
-            string blocked = TorService.Blocked(s);
-            if (blocked != null) { MessageBox.Show(this, blocked, "Private window with Tor", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (ManagedDevice.Reason != null &&
-                MessageBox.Show(this, "This looks like a work device (" + ManagedDevice.Reason + ").\n\nUsing Tor on a work device is very likely against your organisation's IT policy, " +
-                    "and its security tools may flag it. Use Tor only on your own PC.\n\nOpen a private window with Tor anyway?",
-                    "Private window with Tor", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            try
-            {
-                Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--child --tor" + (safeMode ? " --safe-mode" : "")) { UseShellExecute = false });
-                statusText.Text = "Opening a private window with Tor...";
-                Log.Info("Opening a private window with Tor.");
-            }
-            catch (Exception ex) { MessageBox.Show(this, "The Tor window couldn't be opened: " + ex.Message, "Private window with Tor", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-        }
-
-        // Another "New private window with Tor" while this one is open: a new Tor tab here instead.
-        public void OpenTorTabFromOutside()
-        {
-            var _ = OpenTab("bastion://newtab", true);
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            if (Settings.DebugPort == 0) Activate();   // the person asked for it; never in automated tests
-        }
-
-        async Task StartTorWindowAsync()
-        {
-            tunnelText.Visible = false;      // the tunnel and the DNS relay are never used by a Tor window
-            if (!await CreateEnvironmentAsync()) { Close(); return; }
-            await OpenTab("bastion://newtab", true);
-            RefreshAutocomplete();
-            healthTimer = new Timer { Interval = 5000 };
-            healthTimer.Tick += delegate { HealthCheck(); };
-            healthTimer.Start();
-            NetworkChange.NetworkAvailabilityChanged += (s, e) => { try { BeginInvoke((Action)(() => OnNetworkChanged(e.IsAvailable))); } catch { } };
-            bool ok = await ConnectTorAsync();
-            if (ok && !string.IsNullOrEmpty(startUrl))
-            {
-                bool isSearch;
-                var u = UrlHelper.Normalize(startUrl, out isSearch);
-                if (u != null && current != null) OpenUrl(current, u);
-            }
-        }
-
-        // The engine of a Tor window: its own profile folder (deleted on close), locked to Tor's local SOCKS port from the
-        // start. There is deliberately no fallback without the proxy.
-        async Task<bool> CreateTorEnvironmentAsync()
-        {
-            for (int attempt = 0; attempt < 2; attempt++)
-            {
-                string args = TorService.BrowserArguments(Settings.Current, safeMode || attempt > 0, TorService.SocksPort, TorDebugPort);
-                try
-                {
-                    var opts = new CoreWebView2EnvironmentOptions();
-                    opts.AdditionalBrowserArguments = args;
-                    opts.AreBrowserExtensionsEnabled = false;
-                    AdBlock.Reset();
-                    routedHost = null;
-                    Env = await CoreWebView2Environment.CreateAsync(null, TorService.ProfileFolder, opts);
-                    Env.BrowserProcessExited += (s, e) => Log.Info("Tor window engine exited (" + e.BrowserProcessExitKind + ").");
-                    Log.Info("Tor window engine started: WebView2 " + Env.BrowserVersionString + " args: " + args);
-                    return true;
-                }
-                catch (WebView2RuntimeNotFoundException)
-                {
-                    MessageBox.Show(this, "CSI BastionBrowser needs the Microsoft Edge WebView2 Runtime, which is missing on this PC.", "CSI BastionBrowser", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return false;
-                }
-                catch (Exception ex)
-                {
-                    Log.Error("Tor window engine start attempt " + (attempt + 1) + " failed: " + ex.Message);
-                    TorService.CleanUp();
-                }
-                await Task.Delay(800);
-            }
-            MessageBox.Show(this, "The Tor window's engine could not start. Details are in the log folder:\n" + Paths.Logs, "Private window with Tor", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return false;
-        }
-
-        // Starts Tor (or reconnects it) and keeps the Tor tabs showing the progress. Returns true when connected.
-        async Task<bool> ConnectTorAsync()
-        {
-            if (torConnecting) return false;
-            torConnecting = true; torError = null;
-            RefreshTorPages(); TorHealth();
-            Action<int, string> onProgress = (p, st) =>
-            {
-                try { BeginInvoke((Action)(() => { statusText.Text = st; SetHealth("\u25CF Connecting to Tor " + p + "%", Color.DarkOrange); RefreshTorPages(); })); } catch { }
-            };
-            try
-            {
-                await TorService.StartAsync(Settings.Current, onProgress, System.Threading.CancellationToken.None);
-                statusText.Text = "Connected through Tor. Pages in this window go through the Tor network.";
-                int n = 0;
-                foreach (var t in tabs.Where(t => t.LastLoadFailedNetwork && t.Core != null)) { t.LastLoadFailedNetwork = false; t.Reload(); n++; }
-                if (n > 0) statusText.Text += " " + n + " tab(s) reloaded.";
-                return true;
-            }
-            catch (Exception ex)
-            {
-                torError = ex.Message;
-                Log.Warn("Tor window: " + ex.Message);
-                statusText.Text = "Tor isn't connected - nothing is sent until it is. " + ex.Message;
-                return false;
-            }
-            finally { torConnecting = false; RefreshTorPages(); TorHealth(); }
-        }
-
-        void RefreshTorPages()
-        {
-            if (torShownProgress == TorService.Progress && torShownError == (torError ?? "")) return;
-            torShownProgress = TorService.Progress; torShownError = torError ?? "";
-            foreach (var t in tabs.ToList())
-                if (t.Core != null && t.IsInternal && t.InternalRoute == "bastion://newtab") OpenUrl(t, "bastion://newtab");
-        }
-
-        // Health of a Tor window. Self-healing: our own Tor is restarted if it stops (a few times), on the same port, so the
-        // engine keeps its proxy; until then pages simply fail - nothing goes out directly.
-        void TorHealth()
-        {
-            if (TorService.StoppedUnexpectedly && !torConnecting)
-            {
-                torRestarts.Add(DateTime.Now);
-                torRestarts.RemoveAll(d => (DateTime.Now - d).TotalMinutes > 10);
-                if (torRestarts.Count <= 3) { Heal("Tor stopped unexpectedly, so it was restarted. Nothing was sent outside Tor in the meantime."); var _ = ConnectTorAsync(); return; }
-                if (torError == null) { torError = "Tor keeps stopping. Details are in the log folder (" + Paths.Logs + "). Click Retry to try again."; RefreshTorPages(); }
-            }
-            if (torConnecting) SetHealth("\u25CF Connecting to Tor " + TorService.Progress + "%", Color.DarkOrange);
-            else if (torError != null || TorService.StoppedUnexpectedly) SetHealth("\u25CF Tor not connected - nothing is sent", Color.Firebrick);
-            else SetHealth("\u25CF Tor connected", Color.MediumPurple);
-            blockedText.Text = "\uD83D\uDEE1 " + Blocklist.BlockedCount.ToString("N0") + " trackers blocked";
-        }
-
-        async void NewTorCircuit()
-        {
-            string m = await Task.Run(() => TorService.NewCircuit());
-            statusText.Text = m;
-            Log.Info("Tor window: " + m);
-        }
-
-        Dictionary<string, string> TorStatusRows()
-        {
-            var d = new Dictionary<string, string>();
-            d["Tor"] = torError != null ? "Not connected - " + torError : TorService.Progress >= 100 ? "Connected" : "Connecting " + TorService.Progress + "% - " + TorService.Status;
-            d["Tor used"] = TorService.Source ?? "";
-            d["Local Tor proxy"] = "SOCKS5 127.0.0.1:" + TorService.SocksPort + (TorService.OwnInstance ? " - started by CSI BastionBrowser, stops when this window closes" : TorService.UsesRunningTor ? " - the Tor already running on this PC" : "");
-            int bridges = TorService.BridgeLines(Settings.Current.TorBridges).Count;
-            d["Bridges"] = bridges == 0 ? "none" : bridges + " configured" + (TorService.UsesRunningTor ? " (not used: that Tor has its own settings)" : "");
-            d["Site names (DNS)"] = "looked up by Tor; local lookups are switched off for this window";
-            d["WebRTC and QUIC"] = "no UDP outside Tor (WebRTC limited to the proxy, QUIC off)";
-            d["If Tor stops"] = "pages stop loading - there is no direct route";
-            d["Saved data"] = "none - " + TorService.ProfileFolder + " is deleted when this window closes";
-            d["Extensions and SmartScreen"] = "off in this window";
-            d["Engine"] = "Chromium via Microsoft Edge WebView2 " + (Env != null ? Env.BrowserVersionString : "not running");
-            d["Engine switches"] = CurrentArgs();
-            d["CSI BastionBrowser version"] = Version + (safeMode ? " (safe mode)" : "");
-            if (Settings.DebugPort > 0) d["WARNING: test mode"] = "DevTools port " + TorDebugPort + " is open on 127.0.0.1 (CSI_BASTIONBROWSER_DEBUG_PORT). Remove the variable for normal use.";
-            return d;
-        }
-
-        static string TorAboutText()
-        {
-            return "This private window sends every connection - including the lookup of each site's name - through the Tor network, using " +
-                   (TorService.Source ?? "Tor") + ".\n\n" +
-                   "- Websites and your network can't see your IP address.\n- If Tor stops, pages stop: nothing is ever sent directly.\n" +
-                   "- Every tab is private; cookies, cache and history are deleted when the window closes.\n- Extensions and SmartScreen are off here.\n\n" +
-                   "It is far more private than a normal window, but it isn't Tor Browser: Chromium-based browsers are easier to fingerprint. For the strongest anonymity, use Tor Browser.\n\n" +
-                   "Tor Project and Tor are trademarks of The Tor Project, Inc. CSI BastionBrowser isn't made or endorsed by The Tor Project.";
         }
 
         // ================================================================== Updates
@@ -1029,7 +819,6 @@ namespace BastionBrowser
 
         string CurrentArgs()
         {
-            if (TorMode) return TorService.BrowserArguments(Settings.Current, safeMode, TorService.SocksPort, TorDebugPort);
             return Settings.Current.BuildBrowserArguments(safeMode, LocalProxy.Running ? LocalProxy.Port : 0);
         }
 
@@ -1095,7 +884,6 @@ namespace BastionBrowser
 
         async Task<bool> CreateEnvironmentAsync()
         {
-            if (TorMode) return await CreateTorEnvironmentAsync();
             string args = Settings.Current.BuildBrowserArguments(safeMode, EnsureRelay());
             for (int attempt = 0; attempt < 3; attempt++)
             {
@@ -1207,13 +995,6 @@ namespace BastionBrowser
 
         void OnDnsFailure(BrowserTab tab, string host)
         {
-            if (TorMode)
-            {
-                tab.ShowInternal(tab.DisplayUrl, "Can't reach site", Pages.Message("Can't reach " + host + " through Tor",
-                    TorService.Progress < 100 || torError != null ? "Tor isn't connected yet. Wait until the Tor tab says Connected, then try again."
-                    : "Tor couldn't find or reach this site. Check the address, or try again with a new Tor circuit (menu)."));
-                return;
-            }
             if (LocalProxy.Running && DohResolver.Mode == "secure" && !dohHealed)
             {
                 dohHealed = true;
@@ -1232,7 +1013,6 @@ namespace BastionBrowser
         {
             Log.Info("Network " + (available ? "available" : "lost"));
             if (!available) { SetHealth("\u25CF Offline", Color.Firebrick); return; }
-            if (TorMode) { HealthCheck(); return; }   // Tor reconnects by itself; the tunnel and DNS relay aren't used here
             // A different network may allow NordVPN: retry the server list straight away instead of waiting out the back-off.
             if (Settings.Current.TunnelActive && Settings.Current.IsNord) { NordVpn.ResetBackoff(); tunnelOffOffered = false; var _ = CheckTunnelAsync(true); }
             int n = 0;
@@ -1248,7 +1028,6 @@ namespace BastionBrowser
             {
                 if (!NetworkInterface.GetIsNetworkAvailable()) { SetHealth("\u25CF Offline", Color.Firebrick); return; }
                 if (Env == null) { SetHealth("\u25CF Engine stopped", Color.Firebrick); return; }
-                if (TorMode) { TorHealth(); return; }
                 var procs = Env.GetProcessInfos();
                 foreach (var p in procs)
                 {
@@ -1283,7 +1062,6 @@ namespace BastionBrowser
         public async Task<BrowserTab> OpenTab(string url, bool isPrivate, bool select = true, CoreWebView2NewWindowRequestedEventArgs nw = null)
         {
             if (Env == null) return null;
-            if (TorMode) isPrivate = true;   // every tab of a Tor window is private
             var tab = new BrowserTab(content, isPrivate, isPrivate ? insecureAllowedPrivate : insecureAllowed);
             tabs.Add(tab);
             tabStrip.RefreshTabs();
@@ -1372,19 +1150,13 @@ namespace BastionBrowser
             if (url.StartsWith("bastion://", StringComparison.OrdinalIgnoreCase))
             {
                 string page = url.Substring(10).Trim('/').ToLowerInvariant();
-                if (TorMode && (page == "history" || page == "settings" || page == "whatsnew"))
-                {
-                    tab.ShowInternal(url, "Not in a Tor window", Pages.Message("Not available in a Tor window", "History, settings and what's new are in your normal CSI BastionBrowser window. A Tor window keeps nothing."));
-                    return;
-                }
                 switch (page)
                 {
                     case "newtab": case "":
-                        if (TorMode) tab.ShowInternal("", "Tor tab", Pages.TorNewTab(TorService.Progress, TorService.Status, TorService.Source, torError), "bastion://newtab");
-                        else tab.ShowInternal("", tab.IsPrivate ? "Private tab" : "New tab", Pages.NewTab(tab.IsPrivate, !Settings.Current.FirstRunDone), "bastion://newtab");
+                        tab.ShowInternal("", tab.IsPrivate ? "Private tab" : "New tab", Pages.NewTab(tab.IsPrivate, !Settings.Current.FirstRunDone), "bastion://newtab");
                         break;
                     case "diagnostics":
-                        if (TorMode) tab.ShowInternal("bastion://diagnostics", "Tor connection", Pages.TorStatus(TorStatusRows())); else ShowDiagnostics(tab);
+                        ShowDiagnostics(tab);
                         break;
                     case "history": tab.ShowInternal("bastion://history", "History", Pages.History(null)); break;
                     case "settings": tab.ShowInternal("", "New tab", Pages.NewTab(tab.IsPrivate, false), "bastion://newtab"); BeginInvoke((Action)ShowSettings); break;
@@ -1423,11 +1195,6 @@ namespace BastionBrowser
                 case "home": OpenUrl(tab, HomeUrl); break;
                 case "back": if (tab.Core.CanGoBack) tab.GoBack(); else OpenUrl(tab, HomeUrl); break;
                 case "open": if (arg == "settings") ShowSettings(); else OpenUrl(tab, "bastion://" + arg); break;
-                case "tor":
-                    if (!TorMode) break;
-                    if (arg == "retry") { var _ = ConnectTorAsync(); }
-                    else if (arg == "circuit") NewTorCircuit();
-                    break;
                 case "insecure": tab.AllowInsecureAndGo(arg); break;
                 case "history": tab.ShowInternal("bastion://history", "History", Pages.History(arg)); break;
                 case "clearhistory": Store.History.Clear(); Store.SaveAll(); RefreshAutocomplete(); tab.ShowInternal("bastion://history", "History", Pages.History(null)); break;
@@ -1561,7 +1328,7 @@ namespace BastionBrowser
             fwdBtn.Enabled = t.Core != null && t.Core.CanGoForward;
             reloadBtn.Text = t.IsLoading ? "\uE711" : "\uE72C";
             starBtn.Text = Store.Bookmarks.Any(b => b.Url == t.DisplayUrl) ? "\uE735" : "\uE734";
-            Text = TorMode ? "[Tor] " + t.Title + " - " + TorTitle : (t.IsPrivate ? "[Private] " : "") + t.Title + " - CSI BastionBrowser";
+            Text = (t.IsPrivate ? "[Private] " : "") + t.Title + " - CSI BastionBrowser";
             UpdateShieldWidth();
             starBtn.Invalidate(); reloadBtn.Invalidate();
         }
@@ -1605,16 +1372,6 @@ namespace BastionBrowser
         {
             var p = Theme.P;
             glyph = "\uE72E"; label = "Secure"; col = p.Good;
-            if (TorMode)
-            {
-                // In a Tor window the chip always says Tor first; an unencrypted page is flagged (the Tor exit relay can read it).
-                glyph = "\uE774"; col = p.Purple; label = "Tor";
-                if (t == null || t.IsInternal || string.IsNullOrEmpty(t.DisplayUrl)) return;
-                if (!t.DisplayUrl.StartsWith("https:")) { glyph = "\uE7BA"; label = "Tor \u00B7 Not secure"; col = p.Bad; }
-                else if (t.Security != null && t.Security.Level == "inspected") { glyph = "\uE7BA"; label = "Tor \u00B7 Inspected"; col = p.Warn; }
-                else label = "Tor \u00B7 Secure";
-                return;
-            }
             if (t == null || t.IsInternal || string.IsNullOrEmpty(t.DisplayUrl)) { glyph = t != null && t.IsPrivate ? "\uE727" : "\uEA18"; label = t != null && t.IsPrivate ? "Private" : "CSI BastionBrowser"; col = t != null && t.IsPrivate ? p.Purple : p.Blue; return; }
             var s = t.Security;
             if (s == null) { if (!t.DisplayUrl.StartsWith("https:")) { glyph = "\uE7BA"; label = "Not secure"; col = p.Bad; } return; }
@@ -1693,8 +1450,6 @@ namespace BastionBrowser
             bool ctrl = (k & Keys.Control) != 0, shift = (k & Keys.Shift) != 0, alt = (k & Keys.Alt) != 0;
             if (ctrl && !shift && key == Keys.T) { var _ = OpenTab(HomeUrl, false); return true; }
             if (ctrl && shift && key == Keys.N) { var _ = OpenTab("bastion://newtab", true); return true; }
-            if (alt && shift && !ctrl && key == Keys.N) { if (TorMode) { var _ = OpenTab("bastion://newtab", true); } else BeginInvoke((Action)OpenTorWindow); return true; }
-            if (TorMode && ((ctrl && !shift && (key == Keys.H || key == Keys.D)) || (ctrl && shift && key == Keys.Delete))) return true;   // nothing is kept in a Tor window
             if (ctrl && shift && key == Keys.T) { var _ = ReopenClosed(); return true; }
             if (ctrl && (key == Keys.W || key == Keys.F4)) { if (current != null) CloseTab(current); return true; }
             if ((ctrl && key == Keys.L) || (alt && key == Keys.D) || key == Keys.F6) { address.Focus(); address.SelectAll(); return true; }
@@ -1730,7 +1485,6 @@ namespace BastionBrowser
         void ToggleBookmark()
         {
             if (current == null || current.IsInternal || string.IsNullOrEmpty(current.DisplayUrl)) return;
-            if (TorMode) { statusText.Text = "Bookmarks can't be added in a Tor window (it keeps nothing). Your bookmarks are still listed in the menu."; return; }
             var existing = Store.Bookmarks.FirstOrDefault(b => b.Url == current.DisplayUrl);
             if (existing != null) { Store.Bookmarks.Remove(existing); statusText.Text = "Bookmark removed."; }
             else { Store.Bookmarks.Add(new Bookmark { Url = current.DisplayUrl, Title = current.Title }); statusText.Text = "Bookmarked: " + current.Title; }
@@ -1758,7 +1512,6 @@ namespace BastionBrowser
 
         async void ClearData()
         {
-            if (TorMode) { statusText.Text = "Nothing to clear: everything in this Tor window is deleted when you close it."; return; }
             if (MessageBox.Show(this, "Delete cookies, cache, site data and history?\n\nYou will be signed out of websites.", "Clear browsing data",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             await ClearAllData();
@@ -1775,7 +1528,6 @@ namespace BastionBrowser
 
         void ShowSettings()
         {
-            if (TorMode) { MessageBox.Show(this, "Settings are in your normal CSI BastionBrowser window. A Tor window keeps nothing and changes nothing.", "Private window with Tor", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             // Created system-DPI aware (see Theme.SystemDpi): sharp on the main screen, correctly scaled on any other.
             using (var f = Theme.SystemDpi(() => new SettingsForm(Settings.Current)))
             {
@@ -1817,7 +1569,6 @@ namespace BastionBrowser
         void RefreshAutocomplete()
         {
             var col = new AutoCompleteStringCollection();
-            if (TorMode) { address.AutoCompleteCustomSource = col; return; }   // your normal history isn't suggested here
             col.AddRange(Store.History.Select(h => h.Url).Concat(Store.Bookmarks.Select(b => b.Url)).Distinct().Reverse().Take(2000).ToArray());
             address.AutoCompleteCustomSource = col;
         }
@@ -1825,7 +1576,6 @@ namespace BastionBrowser
         public void SaveSession()
         {
             sessionDirty = false;
-            if (TorMode) return;   // a Tor window is never restored (and must not touch the normal window's session)
             try
             {
                 var urls = tabs.Where(t => !t.IsPrivate).Select(t => t.RestoreUrl).Where(u => !string.IsNullOrEmpty(u)).ToList();
@@ -1838,14 +1588,6 @@ namespace BastionBrowser
 
         protected override async void OnFormClosing(FormClosingEventArgs e)
         {
-            if (TorMode)
-            {
-                // Its profile folder is deleted after the engine has gone (Program.RunTor); nothing else to save.
-                if (healthTimer != null) healthTimer.Stop();
-                foreach (var t in tabs.ToList()) t.Dispose();
-                base.OnFormClosing(e);
-                return;
-            }
             if (selfTestOut == null && Settings.Current.ClearDataOnExit && !clearedOnExit && Env != null)
             {
                 e.Cancel = true;

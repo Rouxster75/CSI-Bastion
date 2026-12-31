@@ -184,57 +184,6 @@ pre{white-space:pre-wrap;font:12px/1.45 Consolas,monospace;max-height:320px;over
             return Page(isPrivate ? "Private tab" : "New tab", sb.ToString());
         }
 
-        // ------------------------------------------------------------------ Private window with Tor
-        static string OnionSvg(int size)
-        {
-            return "<svg width='" + size + "' height='" + size + "' viewBox='0 0 64 64' role='img' aria-label='Tor'>" +
-                   "<circle cx='32' cy='36' r='24' fill='#7b5cd6'/><circle cx='32' cy='36' r='17' fill='none' stroke='#fff' stroke-width='3' opacity='.85'/>" +
-                   "<circle cx='32' cy='36' r='10' fill='none' stroke='#fff' stroke-width='3' opacity='.85'/><circle cx='32' cy='36' r='4' fill='#fff'/>" +
-                   "<path d='M32 12 C30 7 34 4 38 3' fill='none' stroke='#7b5cd6' stroke-width='3.5' stroke-linecap='round'/></svg>";
-        }
-
-        // progress 0-100 while connecting; error = why Tor isn't connected (with a Retry button), or null.
-        public static string TorNewTab(int progress, string status, string source, string error)
-        {
-            var sb = new StringBuilder();
-            bool ready = error == null && progress >= 100;
-            sb.Append("<div style='text-align:center;margin-top:8vh'><div aria-hidden='true'>" + OnionSvg(64) + "</div>");
-            sb.Append("<h1>Private window with Tor</h1>");
-            sb.Append("<p class='mute'>Every page in this window goes through the Tor network, so websites and your network can't see your IP address. " +
-                      "Nothing is saved: the window's cookies, cache and history are deleted when you close it.</p>");
-            if (error != null)
-                sb.Append("<div class='card' style='text-align:left'><h2 class='bad'>Tor isn't connected</h2><p>" + H(error) + "</p>" +
-                          "<p class='mute'>Nothing is sent outside Tor in the meantime: pages simply won't load.</p>" +
-                          "<p><button onclick=\"send('tor:retry')\">Retry</button></p></div>");
-            else if (!ready)
-                sb.Append("<div class='card' style='text-align:left'><h2>Connecting to Tor... " + Math.Max(0, progress) + "%</h2>" +
-                          "<div style='height:8px;border-radius:4px;background:rgba(127,127,127,.2);overflow:hidden'><div style='height:8px;width:" + Math.Max(3, Math.Min(100, progress)) + "%;background:#7b5cd6'></div></div>" +
-                          "<p class='mute'>" + H(status) + "</p><p class='mute'>The first connection can take up to a minute.</p></div>");
-            sb.Append("<form onsubmit=\"send('go:'+document.getElementById('q').value);return false\" style='margin:26px auto;max-width:620px;display:flex;gap:8px'>");
-            sb.Append("<input id='q' " + (ready ? "autofocus " : "") + "autocomplete='off' placeholder='Search or type a web address' style='flex:1;font:inherit;font-size:17px;padding:13px 18px;border-radius:12px;border:1px solid rgba(127,127,127,.35);background:var(--card);color:var(--ink)'>");
-            sb.Append("<button" + (ready ? "" : " disabled title='Waiting for Tor'") + ">Go</button></form></div>");
-            sb.Append("<div class='card'><table>");
-            sb.Append(Row("Tor", ready ? Pill("ok", "Connected") : error != null ? Pill("bad", "Not connected") : Pill("warn", "Connecting " + progress + "%")));
-            sb.Append(Row("Site names (DNS)", Pill("ok", "Looked up by Tor") + " <span class='mute'>never by this PC or your network</span>"));
-            sb.Append(Row("If Tor stops", Pill("ok", "Pages stop") + " <span class='mute'>no direct connection, ever</span>"));
-            sb.Append(Row("Saved", Pill("ok", "Nothing") + " <span class='mute'>deleted when this window closes</span>"));
-            if (!string.IsNullOrEmpty(source)) sb.Append(Row("Tor used", "<span class='mute'>" + H(source) + "</span>"));
-            sb.Append("</table><p><button class='ghost' onclick=\"send('tor:circuit')\">New Tor circuit</button>" +
-                      "<button class='ghost' onclick=\"send('open:diagnostics')\">Connection details</button></p>" +
-                      "<p class='mute' style='font-size:13px'>Good to know: this is far more private than a normal window, but it isn't Tor Browser - " +
-                      "Chromium-based browsers are easier to fingerprint. For the strongest anonymity use Tor Browser. Sites may ask for extra checks (captchas) " +
-                      "because many people share Tor's exit addresses. Don't sign in to accounts you want to keep separate from what you do here.</p></div>");
-            return Page("Tor tab", sb.ToString());
-        }
-
-        public static string TorStatus(Dictionary<string, string> rows)
-        {
-            var sb = new StringBuilder("<h1>Tor connection</h1><p class='mute'>How this private window with Tor is connected. No test traffic is sent to check this.</p><div class='card'><table>");
-            foreach (var kv in rows) sb.Append(Row(H(kv.Key), H(kv.Value)));
-            sb.Append("</table><p><button onclick=\"send('tor:circuit')\">New Tor circuit</button><button class='ghost' onclick=\"send('tor:retry')\">Reconnect Tor</button>" +
-                      "<button class='ghost' onclick=\"send('home')\">Back to the Tor tab</button></p></div>");
-            return Page("Tor connection", sb.ToString());
-        }
 
         // ------------------------------------------------------------------ Warnings
         public static string HttpsUnavailable(string host, string httpUrl)

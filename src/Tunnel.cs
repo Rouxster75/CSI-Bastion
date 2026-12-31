@@ -1,4 +1,4 @@
-// CSI BastionBrowser - encrypted tunnel support: managed-device guard and tunnel health monitor.
+﻿// CSI BastionBrowser - encrypted tunnel support: managed-device guard and tunnel health monitor.
 // The tunnel itself is Chromium's native HTTPS proxy (TLS 1.3 to a server you control, e.g. Caddy + forwardproxy).
 using System;
 using System.Collections.Generic;
@@ -89,7 +89,7 @@ namespace BastionBrowser
             get
             {
                 string o = Environment.GetEnvironmentVariable("CSI_BASTIONBROWSER_NORD_API");
-                if (!string.IsNullOrEmpty(o) && System.Text.RegularExpressions.Regex.IsMatch(o, @"^http://(127\.0\.0\.1|localhost)(:\d+)?(/|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                if (Settings.DebugPort > 0 && !string.IsNullOrEmpty(o) && System.Text.RegularExpressions.Regex.IsMatch(o, @"^http://(127\.0\.0\.1|localhost)(:\d+)?(/|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                     return o.TrimEnd('/');
                 return "https://api.nordvpn.com/v1/servers";
             }

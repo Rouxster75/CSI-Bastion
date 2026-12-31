@@ -1,4 +1,4 @@
-# Builds CSI BastionBrowser with the C# compiler that ships with Windows (.NET Framework 4.8).
+﻿# Builds CSI BastionBrowser with the C# compiler that ships with Windows (.NET Framework 4.8).
 # No SDK, Node or Visual Studio required. Output: .\bin\CSI-BastionBrowser.exe
 #
 # Versioning (MAJOR.MINOR.PATCH, kept in the VERSION file):
